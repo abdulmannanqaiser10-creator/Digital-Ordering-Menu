@@ -6,7 +6,8 @@
     "dev": "dotenv -e ../.env -- next dev -p 3000",
     "build": "prisma generate --schema=../backend/prisma/schema.prisma && next build",
     "start": "dotenv -e ../.env -- next start -p 3000",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test src/lib/order-pricing.test.ts src/lib/rewards.test.ts src/lib/geofence.test.ts src/lib/admin-order-status.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

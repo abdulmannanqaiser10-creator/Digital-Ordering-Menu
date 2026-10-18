@@ -1,87 +1,44 @@
 import Image from "next/image";
 import Link from "next/link";
-
-const crmBase =
-  (process.env.NEXT_PUBLIC_CRM_URL || "http://localhost:3001").replace(/\/$/, "");
+import { COFFEE } from "@/lib/coffee";
+import { OpenTableForm } from "@/components/OpenTableForm";
 
 export default function HomePage() {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,rgba(166,112,102,0.22),transparent_45%)]" />
-
-      <header className="relative mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
-        <div className="flex items-center gap-3">
-          <Image
-            src="/logo.png"
-            alt="4AM"
-            width={44}
-            height={44}
-            className="h-11 w-11 rounded-full object-cover"
-            priority
-          />
-          <div>
-            <p className="font-display text-xl text-[var(--gold-bright)]">4AM</p>
-            <p className="text-[10px] uppercase tracking-[0.25em] text-[var(--text-dim)]">
-              The French Bakery Cafe & Store
-            </p>
+    <div className="menu-theme min-h-screen overflow-x-clip">
+      <header className="page-shell mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-5 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          <Image src="/logo.png" alt="4AM" width={44} height={44} className="h-11 w-11 shrink-0 rounded-full object-cover" priority />
+          <div className="min-w-0">
+            <p className="font-display text-2xl leading-none">4AM</p>
+            <p className="mt-1 text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)]">Digital ordering menu</p>
           </div>
         </div>
-        <a
-          href={`${crmBase}/login`}
-          className="rounded-full border border-[var(--gold)]/40 px-5 py-2 text-sm text-[var(--gold-bright)] transition hover:bg-[var(--gold)]/10"
-        >
+        <Link href="/admin/login" className="shrink-0 rounded-full border border-[var(--gold)] px-3 py-2 text-sm font-medium text-[var(--gold-bright)] sm:px-4">
           Staff login
-        </a>
+        </Link>
       </header>
 
-      <main className="relative mx-auto max-w-6xl px-6 pb-24 pt-16 sm:pt-24">
-        <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[var(--gold)]">
-          Digital menu · Kitchen dashboard
-        </p>
-        <h1 className="font-display mt-4 max-w-3xl text-5xl leading-tight text-[var(--text)] sm:text-7xl">
-          4AM
-        </h1>
-        <p className="mt-6 max-w-2xl text-base leading-relaxed text-[var(--text-muted)] sm:text-lg">
-          Customers scan a table QR or NFC tag, order from your digital menu, and staff see every
-          order appear live on the counter dashboard.
-        </p>
-
-        <div className="mt-10 flex flex-wrap gap-3">
-          <Link
-            href="/r/4am/t/12"
-            className="rounded-md bg-[var(--gold)] px-7 py-3.5 text-sm font-bold uppercase tracking-wider text-[var(--bg)]"
-          >
-            Try demo menu
-          </Link>
-          <a
-            href={`${crmBase}/login`}
-            className="rounded-md border border-[var(--border)] bg-[var(--bg-card)] px-7 py-3.5 text-sm font-semibold text-[var(--text)]"
-          >
-            Open dashboard
-          </a>
+      <main className="page-shell mx-auto grid max-w-6xl gap-6 px-4 pb-16 sm:px-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,22rem)] lg:items-stretch lg:gap-8 lg:px-8">
+        <section className="relative min-h-[22rem] overflow-hidden rounded-[1.75rem] shadow-[var(--shadow)] sm:min-h-[26rem] lg:min-h-[32rem]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={COFFEE.hero} alt="Signature dishes at 4AM" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/20" />
+          <div className="relative flex min-h-[22rem] flex-col justify-end p-6 text-white sm:min-h-[26rem] sm:p-10 lg:min-h-[32rem]">
+            <p className="text-xs font-semibold uppercase tracking-[0.28em]">Welcome to</p>
+            <h1 className="font-display mt-2 text-5xl sm:text-7xl lg:text-8xl">4AM</h1>
+            <p className="mt-3 max-w-md text-sm text-white/90 sm:text-base">Authentic Desi Flavors, Freshly Cooked.</p>
+          </div>
+        </section>
+        <div className="flex min-w-0 flex-col justify-center gap-4">
+          <div>
+            <h2 className="font-display text-3xl">Open your table menu</h2>
+            <p className="mt-2 text-sm text-[var(--text-muted)]">
+              Use the table number at your seat. The menu, cart, and order tracking stay on that table.
+            </p>
+          </div>
+          <OpenTableForm />
         </div>
-
-        <dl className="mt-20 grid gap-5 sm:grid-cols-3">
-          {[
-            {
-              title: "Table URL",
-              body: "/r/4am/t/12 — NFC and QR only store this link.",
-            },
-            {
-              title: "Live orders",
-              body: "NEW → ACCEPTED → PREPARING → READY → COMPLETED",
-            },
-            {
-              title: "Multi-restaurant",
-              body: "Each restaurant only sees its own menu, tables, and orders.",
-            },
-          ].map((item) => (
-            <div key={item.title} className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-5">
-              <dt className="font-display text-lg text-[var(--gold-bright)]">{item.title}</dt>
-              <dd className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">{item.body}</dd>
-            </div>
-          ))}
-        </dl>
       </main>
     </div>
   );

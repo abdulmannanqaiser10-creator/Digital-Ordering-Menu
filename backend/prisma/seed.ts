@@ -312,6 +312,8 @@ async function main() {
     console.log(`4AM already has ${existingCategories} menu categories — left untouched.`);
   }
 
+  await ensureSignatureMenu(brand.id);
+
   // Keep a second restaurant for isolation testing
   const pizza = await prisma.restaurant.upsert({
     where: { slug: PIZZA_SLUG },
@@ -356,7 +358,148 @@ async function main() {
   console.log("Admin login: admin@4am.com / password123");
 }
 
-main()
+const drinkOptions = JSON.stringify({
+  variants: [
+    { name: "Regular", priceAdj: 0 },
+    { name: "Large", priceAdj: 100 },
+  ],
+  addOns: [
+    { name: "Extra Ice", price: 50 },
+    { name: "Lemon", price: 50 },
+    { name: "Mint Leaves", price: 30 },
+  ],
+});
+
+async function ensureSignatureMenu(restaurantId: string) {
+  const groups: {
+    name: string;
+    items: { name: string; description: string; price: number; imageUrl: string; options?: string; featured?: boolean }[];
+  }[] = [
+    {
+      name: "Ice Tea",
+      items: [
+        {
+          name: "Passion Fruit Ice Tea",
+          description: "Chilled, fruity, and refreshing.",
+          price: 450,
+          imageUrl: "https://images.unsplash.com/photo-1497534446932-c925b458314e?w=800&h=800&fit=crop",
+          options: drinkOptions,
+          featured: true,
+        },
+        {
+          name: "Classic Ice Tea",
+          description: "Fresh and zesty.",
+          price: 350,
+          imageUrl: "https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=800&h=800&fit=crop",
+          options: drinkOptions,
+        },
+      ],
+    },
+    {
+      name: "Hot Coffees",
+      items: [
+        {
+          name: "Hot Coffee",
+          description: "Rich and warming.",
+          price: 350,
+          imageUrl: "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=800&h=800&fit=crop",
+          options: drinkOptions,
+        },
+        {
+          name: "Mocha",
+          description: "Chocolate delight.",
+          price: 500,
+          imageUrl: "https://images.unsplash.com/photo-1578314675249-a6910f80cc4e?w=800&h=800&fit=crop",
+          options: drinkOptions,
+        },
+      ],
+    },
+    {
+      name: "Mojitos",
+      items: [
+        {
+          name: "Mojito",
+          description: "Fresh and zesty.",
+          price: 450,
+          imageUrl: "https://images.unsplash.com/photo-1551538827-9c037cb4f32a?w=800&h=800&fit=crop",
+          options: drinkOptions,
+        },
+      ],
+    },
+  ];
+
+  const count = await prisma.menuCategory.count({ where: { restaurantId } });
+  for (const group of groups) {
+    let category = await prisma.menuCategory.findFirst({ where: { restaurantId, name: group.name } });
+    if (!category) {
+      category = await prisma.menuCategory.create({
+        data: { restaurantId, name: group.name, sortOrder: count + groups.indexOf(group) },
+      });
+    }
+    for (const item of group.items) {
+      const existing = await prisma.menuItem.findFirst({ where: { restaurantId, name: item.name } });
+      if (existing) continue;
+      await prisma.menuItem.create({
+        data: {
+          restaurantId,
+          categoryId: category.id,
+          name: item.name,
+          description: item.description,
+          price: item.price,
+          imageUrl: item.imageUrl,
+          available: true,
+          featured: Boolean(item.featured),
+          options: item.options ?? null,
+        },
+      });
+    }
+  }
+
+  const biryani = await prisma.menuItem.findFirst({ where: { restaurantId, name: "Chicken Biryani" } });
+  if (!biryani) {
+    let mains = await prisma.menuCategory.findFirst({ where: { restaurantId, name: "Main Course" } });
+    if (!mains) {
+      mains = await prisma.menuCategory.create({
+        data: { restaurantId, name: "Main Course", sortOrder: 0 },
+      });
+    }
+    await prisma.menuItem.create({
+      data: {
+        restaurantId,
+        categoryId: mains.id,
+        name: "Chicken Biryani",
+        description: "Spicy, juicy, unforgettable.",
+        price: 890,
+        imageUrl: "https://images.unsplash.com/photo-1701579231305-d84d8af9a3fd?w=800&h=800&fit=crop",
+        available: true,
+        featured: true,
+        options: JSON.stringify({
+          variants: [
+            { name: "Regular", priceAdj: 0 },
+            { name: "Large", priceAdj: 150 },
+          ],
+          addOns: [
+            { name: "Extra Raita", price: 50 },
+            { name: "Boiled Egg", price: 40 },
+          ],
+        }),
+      },
+    });
+  }
+}
+
+async function run() {
+  if (process.argv.includes("--signature-only")) {
+    const brand = await prisma.restaurant.findUnique({ where: { slug: BRAND_SLUG } });
+    if (!brand) throw new Error("4AM restaurant was not found");
+    await ensureSignatureMenu(brand.id);
+    console.log("Signature dishes are on the 4AM menu.");
+    return;
+  }
+  await main();
+}
+
+run()
   .catch((e) => {
     console.error(e);
     process.exit(1);

@@ -35,6 +35,7 @@ model Restaurant {
   customers     Customer[]
   payments      Payment[]
   tableRequests TableRequest[]
+  rewardAccounts RewardAccount[]
 }
 
 model Customer {
@@ -172,12 +173,14 @@ model Order {
   orderType       String     @default("DINE_IN")
   // NEW | ACCEPTED | PREPARING | READY | COMPLETED
   status          String     @default("NEW")
+  reportedAt      DateTime?
   total           Float
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
   items OrderItem[]
   payments Payment[]
+  rewardTransactions RewardTransaction[]
 
   @@unique([restaurantId, orderNumber])
   @@index([restaurantId, status])
@@ -197,4 +200,40 @@ model OrderItem {
   unitPrice        Float
   subtotal         Float
   selectedOptions  String?   // JSON: { variant, addOns: [{name,price}], specialInstructions }
+}
+
+/// Rewards profile. The contact number is the identifier — separate from staff login.
+model RewardAccount {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  phone        String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  transactions RewardTransaction[]
+
+  @@unique([restaurantId, phone])
+  @@index([restaurantId])
+}
+
+/// One earn row per order. Redeem rows leave orderId empty so the unique constraint allows repeats.
+model RewardTransaction {
+  id             String        @id @default(cuid())
+  accountId      String
+  account        RewardAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  restaurantId   String
+  orderId        String?       @unique
+  order          Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// EARN | REDEEM
+  type           String
+  points         Int
+  label          String
+  rewardKey      String?
+  tableNumber    Int?
+  idempotencyKey String?       @unique
+  createdAt      DateTime      @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([restaurantId])
 }
