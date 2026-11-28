@@ -14,7 +14,7 @@ export const ADMIN_ORDER_STATUS_LABELS: Record<AdminOrderStatus, string> = {
 };
 
 export const ADMIN_ORDER_STATUS_STYLES: Record<AdminOrderStatus, string> = {
-  NEW: "border-blue-500/30 bg-blue-500/10 text-blue-300",
-  COMPLETE: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  REPORTED: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  NEW: "border-blue-500/30 bg-blue-500/10 text-blue-700",
+  COMPLETE: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700",
+  REPORTED: "border-amber-500/30 bg-amber-500/10 text-amber-700",
 };

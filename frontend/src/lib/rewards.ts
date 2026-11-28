@@ -1,6 +1,7 @@
 /** Guest rewards. Points come only from these transactions — never from a fixed balance. */
 
 export const ORDER_REWARD_POINTS = 10;
+export const DEFAULT_WELCOME_BONUS_POINTS = 10;
 
 export const COUNTRY_CODES = [
   { id: "+92", label: "Pakistan" },
@@ -12,37 +13,33 @@ export const COUNTRY_CODES = [
 
 export type CountryCode = (typeof COUNTRY_CODES)[number]["id"];
 
-const q = "auto=format&fit=crop&q=60&w=600";
+export const REWARD_TYPES = ["FLAT_DISCOUNT", "PERCENT_DISCOUNT", "FREE_ITEM"] as const;
+export type RewardType = (typeof REWARD_TYPES)[number];
 
-export const REWARD_CATALOG = [
-  {
-    id: "free-drink",
-    name: "Free Drink",
-    description: "Any iced tea, coffee, or mojito.",
-    points: 100,
-    category: "Drinks",
-    image: `https://images.unsplash.com/photo-1556679343-c7306c1976bc?${q}`,
-  },
-  {
-    id: "ten-off",
-    name: "10% Off on Next Order",
-    description: "A welcome saving on your next order.",
-    points: 50,
-    category: "Discount",
-    image: `https://images.unsplash.com/photo-1540189549336-e6e99c3679fe?${q}`,
-  },
-  {
-    id: "free-dessert",
-    name: "Free Dessert",
-    description: "A sweet finish, on the house.",
-    points: 150,
-    category: "Food",
-    image: `https://images.unsplash.com/photo-1551024601-bec78aea704b?${q}`,
-  },
-] as const;
+/** A redeemable reward exactly as stored in the restaurant database (admin panel). */
+export type CatalogReward = {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Points required to redeem. */
+  pointsCost: number;
+  type: RewardType;
+  /** Flat amount off, percentage off (1-100), or display value for free items. */
+  value: number;
+  category: string;
+  imageUrl: string | null;
+  /** Menu item ids this reward applies to. Empty = any item. */
+  eligibleItemIds: string[];
+  /** Minimum cart subtotal required. */
+  minSubtotal: number | null;
+};
 
-export type RewardId = (typeof REWARD_CATALOG)[number]["id"];
-export type RewardCategory = (typeof REWARD_CATALOG)[number]["category"] | "All";
+/** Per-restaurant earning rules, configured in the admin panel. */
+export type RewardProgram = {
+  enabled: boolean;
+  welcomeBonusPoints: number;
+  pointsPerOrder: number;
+};
 
 export type RewardTx = {
   id: string;
@@ -68,6 +65,13 @@ export type ClaimOrder = {
   tableNumber: number | null;
 };
 
+/** A cart line as needed to price a reward discount. */
+export type RewardLine = {
+  menuItemId: string;
+  unitPrice: number;
+  subtotal: number;
+};
+
 export function emptyLedger(): RewardLedger {
   return { accounts: {}, claimedOrders: {} };
 }
@@ -78,10 +82,6 @@ export function rewardBalance(transactions: readonly RewardTx[]): number {
 
 export function sortTransactions(transactions: readonly RewardTx[]): RewardTx[] {
   return [...transactions].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-}
-
-export function rewardById(id: string) {
-  return REWARD_CATALOG.find((reward) => reward.id === id) ?? null;
 }
 
 export function countryCodeFromPhone(phone: string): CountryCode {
@@ -126,18 +126,168 @@ export function formatRewardPhone(phone: string): string {
   return phone;
 }
 
+export function parseEligibleItemIds(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function isRewardType(value: unknown): value is RewardType {
+  return typeof value === "string" && (REWARD_TYPES as readonly string[]).includes(value);
+}
+
+/** Human description of what a reward gives, e.g. "Rs. 200 off" or "10% off". */
+export function describeRewardValue(reward: Pick<CatalogReward, "type" | "value">): string {
+  if (reward.type === "PERCENT_DISCOUNT") return `${Math.round(reward.value)}% off`;
+  if (reward.type === "FREE_ITEM") return "Free item";
+  return `Rs. ${Math.round(reward.value)} off`;
+}
+
+/**
+ * Loyalty rewards are stored as wording only ("10% Discount", "20%", "Rs. 200 Off"),
+ * so the discount has to be read back out of the name and description. Returns
+ * null when the wording describes no money-off reward, which means the reward
+ * simply frees one item in the cart.
+ */
+export function parseRewardWording(
+  name: string | null | undefined,
+  description: string | null | undefined = null
+): { type: RewardType; value: number } | null {
+  const text = `${name ?? ""} ${description ?? ""}`.trim();
+  if (!text) return null;
+
+  const percent = text.match(/(\d{1,3})\s*(?:%|percent\b)/i);
+  if (percent) {
+    const value = Math.min(100, Math.max(1, Number(percent[1])));
+    if (Number.isFinite(value)) return { type: "PERCENT_DISCOUNT", value };
+  }
+
+  // Only read a rupee amount as a flat discount when the wording clearly sells one.
+  if (/\b(off|discount|save)\b/i.test(text)) {
+    const flat = text.match(/(?:rs\.?|pkr|rupees?)\s*([\d][\d,]*)/i) ?? text.match(/\b([\d][\d,]*)\s*(?:off|discount)\b/i);
+    if (flat) {
+      const value = Math.round(Number(flat[1].replace(/,/g, "")));
+      if (Number.isFinite(value) && value > 0) return { type: "FLAT_DISCOUNT", value };
+    }
+  }
+
+  return null;
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value);
+}
+
+/**
+ * Discount a reward gives against the current cart, in rupees.
+ * Never exceeds the cart subtotal. Returns 0 when the reward cannot apply.
+ */
+export function computeRewardDiscount(
+  reward: Pick<CatalogReward, "type" | "value" | "eligibleItemIds" | "minSubtotal">,
+  lines: readonly RewardLine[]
+): number {
+  const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0);
+  if (subtotal <= 0) return 0;
+  if (reward.minSubtotal != null && subtotal < reward.minSubtotal) return 0;
+
+  if (reward.type === "FLAT_DISCOUNT") {
+    if (!(reward.value > 0)) return 0;
+    return Math.min(roundMoney(reward.value), subtotal);
+  }
+
+  if (reward.type === "PERCENT_DISCOUNT") {
+    const percent = Math.min(100, Math.max(0, reward.value));
+    if (!(percent > 0)) return 0;
+    return Math.min(roundMoney((subtotal * percent) / 100), subtotal);
+  }
+
+  // FREE_ITEM — one eligible item in the cart is free (its unit price).
+  const eligible = reward.eligibleItemIds.length
+    ? lines.filter((line) => reward.eligibleItemIds.includes(line.menuItemId))
+    : lines;
+  if (!eligible.length) return 0;
+  const mostExpensive = Math.max(...eligible.map((line) => line.unitPrice));
+  return Math.min(roundMoney(mostExpensive), subtotal);
+}
+
+/** Full eligibility check used by the checkout UI and the order endpoint. */
+export function rewardApplicability(
+  reward: Pick<CatalogReward, "id" | "name" | "pointsCost" | "type" | "value" | "eligibleItemIds" | "minSubtotal">,
+  balance: number,
+  lines: readonly RewardLine[]
+): { eligible: boolean; discount: number; reason: string | null } {
+  const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0);
+  if (balance < reward.pointsCost) {
+    const short = reward.pointsCost - balance;
+    return {
+      eligible: false,
+      discount: 0,
+      reason: `You need ${short} more ${short === 1 ? "point" : "points"} to use ${reward.name}.`,
+    };
+  }
+  if (reward.minSubtotal != null && subtotal < reward.minSubtotal) {
+    return {
+      eligible: false,
+      discount: 0,
+      reason: `Add Rs. ${roundMoney(reward.minSubtotal - subtotal)} more to use ${reward.name}.`,
+    };
+  }
+  if (reward.type === "FREE_ITEM" && reward.eligibleItemIds.length) {
+    const hasEligible = lines.some((line) => reward.eligibleItemIds.includes(line.menuItemId));
+    if (!hasEligible) {
+      return { eligible: false, discount: 0, reason: `Add an eligible item to use ${reward.name}.` };
+    }
+  }
+  const discount = computeRewardDiscount(reward, lines);
+  if (discount <= 0) {
+    return { eligible: false, discount: 0, reason: `${reward.name} does not apply to this cart.` };
+  }
+  return { eligible: true, discount, reason: null };
+}
+
+export type ClaimOptions = {
+  /** Points granted once when the account is first created in this ledger. */
+  welcomeBonus?: number;
+  /** Points granted per claimed order. */
+  pointsPerOrder?: number;
+};
+
 export function claimOrders(
   ledger: RewardLedger,
   phone: string,
   orders: ClaimOrder[],
+  options: ClaimOptions = {},
   now = new Date(),
   createId: () => string = () => `tx_${Math.random().toString(36).slice(2, 10)}`
 ): { ledger: RewardLedger; created: boolean; awardedOrderIds: string[] } {
+  const pointsPerOrder = options.pointsPerOrder ?? ORDER_REWARD_POINTS;
   const existing = ledger.accounts[phone];
   const created = !existing;
   let transactions = existing?.transactions ?? [];
   const claimed = { ...ledger.claimedOrders };
   const awardedOrderIds: string[] = [];
+
+  if (created && (options.welcomeBonus ?? 0) > 0) {
+    transactions = [
+      ...transactions,
+      {
+        id: createId(),
+        orderId: null,
+        type: "EARN",
+        points: options.welcomeBonus as number,
+        label: "Welcome bonus",
+        rewardKey: null,
+        tableNumber: null,
+        createdAt: now.toISOString(),
+        idempotencyKey: `welcome:${phone}`,
+      },
+    ];
+  }
 
   for (const order of orders) {
     if (!order.id || claimed[order.id]) continue;
@@ -152,7 +302,7 @@ export function claimOrders(
         id: createId(),
         orderId: order.id,
         type: "EARN",
-        points: ORDER_REWARD_POINTS,
+        points: pointsPerOrder,
         label: `Order #${order.orderNumber}`,
         rewardKey: null,
         tableNumber: order.tableNumber,
@@ -184,7 +334,7 @@ export function claimOrders(
 export function redeemReward(
   ledger: RewardLedger,
   phone: string,
-  rewardKey: string,
+  reward: Pick<CatalogReward, "id" | "name" | "pointsCost">,
   idempotencyKey: string,
   tableNumber: number | null = null,
   now = new Date(),
@@ -195,11 +345,9 @@ export function redeemReward(
   if (account.transactions.some((tx) => tx.idempotencyKey === idempotencyKey)) {
     return { ledger, redeemed: false };
   }
-  const reward = rewardById(rewardKey);
-  if (!reward) return { ledger, redeemed: false, error: "That reward is not available." };
   const balance = rewardBalance(account.transactions);
-  if (balance < reward.points) {
-    const short = reward.points - balance;
+  if (balance < reward.pointsCost) {
+    const short = reward.pointsCost - balance;
     return {
       ledger,
       redeemed: false,
@@ -210,7 +358,7 @@ export function redeemReward(
     id: createId(),
     orderId: null,
     type: "REDEEM",
-    points: reward.points,
+    points: reward.pointsCost,
     label: `Redeemed · ${reward.name}`,
     rewardKey: reward.id,
     tableNumber,

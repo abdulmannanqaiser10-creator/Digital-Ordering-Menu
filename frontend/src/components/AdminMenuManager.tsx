@@ -73,7 +73,7 @@ const inputClass =
 
 const btnGold = "rounded-lg bg-[var(--gold)] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[var(--gold-bright)] transition hover:opacity-90 disabled:opacity-50";
 const btnOutline = "rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--gold)]/50 hover:text-[var(--gold-bright)] disabled:opacity-50";
-const btnDanger = "rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-400 transition hover:bg-red-500/10 disabled:opacity-50";
+const btnDanger = "rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-500/10 disabled:opacity-50";
 
 export function AdminMenuManager() {
   const [tab, setTab] = useState<"categories" | "items">("categories");
@@ -363,10 +363,10 @@ export function AdminMenuManager() {
   return (
     <div>
       {error && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
-          <button onClick={() => setError(null)} className="ml-auto text-red-400 hover:text-red-300">
+          <button onClick={() => setError(null)} className="ml-auto text-red-600 hover:text-red-700">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -401,7 +401,7 @@ export function AdminMenuManager() {
         <div className="space-y-6">
           <form onSubmit={handleCreateCategory} className="flex items-end gap-3">
             <label className="flex-1 text-sm">
-              <span className="mb-1 block text-[#aaa]">Category Name</span>
+              <span className="mb-1 block text-[var(--text-dim)]">Category Name</span>
               <input
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
@@ -411,7 +411,7 @@ export function AdminMenuManager() {
               />
             </label>
             <label className="w-24 text-sm">
-              <span className="mb-1 block text-[#aaa]">Order</span>
+              <span className="mb-1 block text-[var(--text-dim)]">Order</span>
               <input
                 type="number"
                 value={newCatSort}
@@ -430,7 +430,7 @@ export function AdminMenuManager() {
                 key={cat.id}
                 className="flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3"
               >
-                <GripVertical className="h-4 w-4 text-[#666]" />
+                <GripVertical className="h-4 w-4 text-[var(--text-dim)]" />
                 {editingCatId === cat.id ? (
                   <>
                     <input
@@ -458,11 +458,11 @@ export function AdminMenuManager() {
                   </>
                 ) : (
                   <>
-                    <span className="flex-1 text-sm font-medium text-white">{cat.name}</span>
+                    <span className="flex-1 text-sm font-medium text-[var(--text)]">{cat.name}</span>
                     <span className="rounded-full bg-[var(--gold)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--gold-bright)]">
                       {cat.itemCount} items
                     </span>
-                    <span className="text-xs text-[#666]">#{cat.sortOrder}</span>
+                    <span className="text-xs text-[var(--text-dim)]">#{cat.sortOrder}</span>
                     <button onClick={() => startEditCat(cat)} className={btnOutline}>
                       <Edit3 className="h-4 w-4" />
                     </button>
@@ -478,7 +478,7 @@ export function AdminMenuManager() {
               </div>
             ))}
             {categories.length === 0 && (
-              <p className="py-8 text-center text-sm text-[#666]">No categories yet. Add one above.</p>
+              <p className="py-8 text-center text-sm text-[var(--text-dim)]">No categories yet. Add one above.</p>
             )}
           </div>
         </div>
@@ -498,19 +498,19 @@ export function AdminMenuManager() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] bg-[var(--bg-elevated)]">
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Item</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Category</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Price</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Available</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Featured</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Popular</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Special</th>
-                  <th className="px-4 py-3 font-medium text-[#aaa]">Actions</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Item</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Category</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Price</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Available</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Featured</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Popular</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Special</th>
+                  <th className="px-4 py-3 font-medium text-[var(--text-dim)]">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.id} className="border-b border-[#1a1a1a] transition hover:bg-[#0e0e0e]">
+                  <tr key={item.id} className="border-b border-[var(--border)] transition hover:bg-[var(--bg-soft)]">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)]">
@@ -518,15 +518,15 @@ export function AdminMenuManager() {
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" />
                           ) : (
-                            <div className="flex h-full items-center justify-center text-[#666]">
+                            <div className="flex h-full items-center justify-center text-[var(--text-dim)]">
                               <ImagePlus className="h-4 w-4" />
                             </div>
                           )}
                         </div>
                         <div>
-                          <p className="font-medium text-white">{item.name}</p>
+                          <p className="font-medium text-[var(--text)]">{item.name}</p>
                           {item.description && (
-                            <p className="max-w-[200px] truncate text-xs text-[#666]">{item.description}</p>
+                            <p className="max-w-[200px] truncate text-xs text-[var(--text-dim)]">{item.description}</p>
                           )}
                         </div>
                       </div>
@@ -565,7 +565,7 @@ export function AdminMenuManager() {
                 ))}
                 {items.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-[#666]">
+                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-[var(--text-dim)]">
                       No menu items yet. Add your first item.
                     </td>
                   </tr>
@@ -584,14 +584,14 @@ export function AdminMenuManager() {
               <h2 className="font-display text-lg text-[var(--gold-bright)]">
                 {editingItem ? "Edit Item" : "Add Item"}
               </h2>
-              <button onClick={() => setShowItemModal(false)} className="text-[var(--text-dim)] hover:text-white">
+              <button onClick={() => setShowItemModal(false)} className="text-[var(--text-dim)] hover:text-[var(--text)]">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveItem} className="max-h-[70vh] overflow-y-auto px-6 py-5 space-y-4">
               <label className="block text-sm">
-                <span className="mb-1 block text-[#aaa]">Name *</span>
+                <span className="mb-1 block text-[var(--text-dim)]">Name *</span>
                 <input
                   value={itemName}
                   onChange={(e) => setItemName(e.target.value)}
@@ -602,7 +602,7 @@ export function AdminMenuManager() {
               </label>
 
               <label className="block text-sm">
-                <span className="mb-1 block text-[#aaa]">Description</span>
+                <span className="mb-1 block text-[var(--text-dim)]">Description</span>
                 <textarea
                   value={itemDesc}
                   onChange={(e) => setItemDesc(e.target.value)}
@@ -614,7 +614,7 @@ export function AdminMenuManager() {
 
               <div className="grid grid-cols-2 gap-4">
                 <label className="block text-sm">
-                  <span className="mb-1 block text-[#aaa]">Price (Rs.) *</span>
+                  <span className="mb-1 block text-[var(--text-dim)]">Price (Rs.) *</span>
                   <input
                     type="number"
                     step="0.01"
@@ -628,7 +628,7 @@ export function AdminMenuManager() {
                 </label>
 
                 <label className="block text-sm">
-                  <span className="mb-1 block text-[#aaa]">Category *</span>
+                  <span className="mb-1 block text-[var(--text-dim)]">Category *</span>
                   <div className="relative">
                     <select
                       value={itemCategoryId}
@@ -642,20 +642,20 @@ export function AdminMenuManager() {
                         </option>
                       ))}
                     </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#666]" />
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-dim)]" />
                   </div>
                 </label>
               </div>
 
               <div className="text-sm">
-                <span className="mb-1 block text-[#aaa]">Image</span>
+                <span className="mb-1 block text-[var(--text-dim)]">Image</span>
                 <div className="flex items-center gap-3">
                   <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)]">
                     {itemImageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={itemImageUrl} alt="Preview" className="h-full w-full object-cover" />
                     ) : (
-                      <div className="flex h-full items-center justify-center text-[#666]">
+                      <div className="flex h-full items-center justify-center text-[var(--text-dim)]">
                         <ImagePlus className="h-5 w-5" />
                       </div>
                     )}
@@ -691,7 +691,7 @@ export function AdminMenuManager() {
               </div>
 
               <div className="space-y-3">
-                <span className="block text-sm text-[#aaa]">Variants</span>
+                <span className="block text-sm text-[var(--text-dim)]">Variants</span>
                 {itemVariants.map((v, i) => (
                   <div key={i} className="flex items-center gap-2">
                     <input
@@ -719,7 +719,7 @@ export function AdminMenuManager() {
                     <button
                       type="button"
                       onClick={() => setItemVariants(itemVariants.filter((_, j) => j !== i))}
-                      className="text-red-400 hover:text-red-300"
+                      className="text-red-600 hover:text-red-700"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -735,7 +735,7 @@ export function AdminMenuManager() {
               </div>
 
               <div className="space-y-3">
-                <span className="block text-sm text-[#aaa]">Add-ons</span>
+                <span className="block text-sm text-[var(--text-dim)]">Add-ons</span>
                 {itemAddOns.map((a, i) => (
                   <div key={i} className="flex items-center gap-2">
                     <input
@@ -763,7 +763,7 @@ export function AdminMenuManager() {
                     <button
                       type="button"
                       onClick={() => setItemAddOns(itemAddOns.filter((_, j) => j !== i))}
-                      className="text-red-400 hover:text-red-300"
+                      className="text-red-600 hover:text-red-700"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -779,7 +779,7 @@ export function AdminMenuManager() {
               </div>
 
               <label className="block text-sm">
-                <span className="mb-1 block text-[#aaa]">Special Instructions</span>
+                <span className="mb-1 block text-[var(--text-dim)]">Special Instructions</span>
                 <textarea
                   value={itemSpecialInstr}
                   onChange={(e) => setItemSpecialInstr(e.target.value)}

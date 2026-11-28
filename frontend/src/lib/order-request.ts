@@ -26,6 +26,10 @@ export const customerOrderSchema = z.object({
   orderType: z.enum(["DINE_IN", "TAKE_AWAY"]).optional(),
   paymentMethod: z.enum(["PAY_AT_COUNTER", "CASH", "CARD", "DIGITAL"]).optional(),
   sessionId: z.string().uuid().optional().nullable(),
+  /** Rewards account phone — the server matches it to a registered account. */
+  rewardsPhone: z.string().trim().max(30).optional().nullable(),
+  /** Admin-configured reward to apply to this order. */
+  rewardId: z.string().trim().max(60).optional().nullable(),
   items: z.array(orderItemSchema).min(1).max(40),
 });
 

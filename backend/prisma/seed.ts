@@ -313,6 +313,7 @@ async function main() {
   }
 
   await ensureSignatureMenu(brand.id);
+  await seedRewards(brand.id);
 
   // Keep a second restaurant for isolation testing
   const pizza = await prisma.restaurant.upsert({
@@ -488,12 +489,86 @@ async function ensureSignatureMenu(restaurantId: string) {
   }
 }
 
+const DEFAULT_REWARDS: {
+  name: string;
+  description: string;
+  points: number;
+  type: string;
+  value: number;
+  category: string;
+  minSubtotal?: number;
+}[] = [
+  {
+    name: "Free Drink",
+    description: "Redeem any regular drink on the house.",
+    points: 100,
+    type: "FREE_ITEM",
+    value: 0,
+    category: "Drinks",
+  },
+  {
+    name: "Rs. 200 Off",
+    description: "Rs. 200 off your next order.",
+    points: 150,
+    type: "FLAT_DISCOUNT",
+    value: 200,
+    category: "Discount",
+    minSubtotal: 1000,
+  },
+  {
+    name: "10% Off",
+    description: "10% off your next order.",
+    points: 200,
+    type: "PERCENT_DISCOUNT",
+    value: 10,
+    category: "Discount",
+    minSubtotal: 1500,
+  },
+];
+
+async function seedRewards(restaurantId: string) {
+  await prisma.rewardsSettings.upsert({
+    where: { restaurantId },
+    update: {},
+    create: { restaurantId, enabled: true, welcomeBonusPoints: 10, pointsPerOrder: 10 },
+  });
+
+  for (const [index, reward] of DEFAULT_REWARDS.entries()) {
+    const existing = await prisma.reward.findFirst({
+      where: { restaurantId, name: reward.name },
+      select: { id: true },
+    });
+    if (existing) continue;
+    await prisma.reward.create({
+      data: {
+        restaurantId,
+        name: reward.name,
+        description: reward.description,
+        points: reward.points,
+        type: reward.type,
+        value: reward.value,
+        category: reward.category,
+        minSubtotal: reward.minSubtotal ?? null,
+        active: true,
+        sortOrder: index,
+      },
+    });
+  }
+  console.log("Rewards settings and default reward catalog are in place.");
+}
+
 async function run() {
   if (process.argv.includes("--signature-only")) {
     const brand = await prisma.restaurant.findUnique({ where: { slug: BRAND_SLUG } });
     if (!brand) throw new Error("4AM restaurant was not found");
     await ensureSignatureMenu(brand.id);
     console.log("Signature dishes are on the 4AM menu.");
+    return;
+  }
+  if (process.argv.includes("--rewards-only")) {
+    const brand = await prisma.restaurant.findUnique({ where: { slug: BRAND_SLUG } });
+    if (!brand) throw new Error("4AM restaurant was not found");
+    await seedRewards(brand.id);
     return;
   }
   await main();

@@ -6,6 +6,7 @@ const saveSchema = z.object({
   restaurantSlug: z.string().min(1),
   phone: z.string().trim().min(1).max(30),
   countryCode: z.string().trim().min(2).max(6).optional().nullable(),
+  name: z.string().trim().max(100).optional().nullable(),
   orderIds: z.array(z.string().min(1)).max(20).optional(),
   tableNumber: z.number().int().positive().nullable().optional(),
 });

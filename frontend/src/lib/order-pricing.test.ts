@@ -10,6 +10,7 @@ import {
   priceOrderRequest,
   priceRequestedLine,
   quoteTotals,
+  quoteTotalsWithDiscount,
   splitStoredTotal,
   type MenuOptionSource,
 } from "./order-pricing.ts";
@@ -76,10 +77,41 @@ test("items without stored options still get size and add-ons", () => {
   assert.match(line.itemName, /Extra Ice/);
 });
 
-test("reference tax example: 850 subtotal, 10 percent, 935 total", () => {
+test("10% tax is added to the bill: 850 subtotal is charged as 935", () => {
   const quote = quoteTotals(850);
+  assert.equal(quote.subtotal, 850);
   assert.equal(quote.tax, 85);
   assert.equal(quote.total, 935);
+});
+
+test("reported 3,600 bill: tax 360 is added, with a 10% reward tax is 324", () => {
+  // Original 3,600 → tax 360 → final payable 3,960.
+  const plain = quoteTotals(3600);
+  assert.equal(plain.subtotal, 3600);
+  assert.equal(plain.discount ?? 0, 0);
+  assert.equal(plain.tax, 360);
+  assert.equal(plain.total, 3960);
+
+  // Original 3,600 − 360 reward → 3,240 → tax 324 → final payable 3,564.
+  const rewarded = quoteTotalsWithDiscount(3600, 360);
+  assert.equal(rewarded.subtotal, 3600);
+  assert.equal(rewarded.discount, 360);
+  assert.equal(rewarded.tax, 324);
+  assert.equal(rewarded.total, 3564);
+});
+
+test("reward examples: 10% charges 450 + 45 tax, 20% charges 400 + 40 tax", () => {
+  const ten = quoteTotalsWithDiscount(500, 50);
+  assert.equal(ten.subtotal, 500);
+  assert.equal(ten.discount, 50);
+  assert.equal(ten.tax, 45);
+  assert.equal(ten.total, 495);
+
+  const twenty = quoteTotalsWithDiscount(500, 100);
+  assert.equal(twenty.subtotal, 500);
+  assert.equal(twenty.discount, 100);
+  assert.equal(twenty.tax, 40);
+  assert.equal(twenty.total, 440);
 });
 
 test("rejects unknown add-ons, missing sizes, duplicates, and bad quantities", () => {
@@ -136,12 +168,24 @@ test("served actions open the menu and the table home", () => {
   assert.equal(paths.order("abc", "track"), "/r/4am/t/12/order/abc?view=track");
 });
 
-test("legacy orders without tax do not gain a fake tax line", () => {
+test("stored totals split back into order amount, discount, and tax", () => {
+  // Stored total = 850 items + 85 tax.
+  const plain = splitStoredTotal(850, 935);
+  assert.equal(plain.tax, 85);
+  assert.equal(plain.total, 935);
+  assert.equal(plain.discount, 0);
+
+  // Stored total = 1,050 items − 200 reward + 85 tax on the discounted amount.
+  const discounted = splitStoredTotal(1050, 935, 200);
+  assert.equal(discounted.subtotal, 1050);
+  assert.equal(discounted.discount, 200);
+  assert.equal(discounted.total, 935);
+  assert.equal(discounted.tax, 85);
+
+  // An old order stored without a separate tax line does not invent one.
   const legacy = splitStoredTotal(850, 850);
   assert.equal(legacy.tax, 0);
   assert.equal(legacy.total, 850);
-  const current = splitStoredTotal(850, 935);
-  assert.equal(current.tax, 85);
 });
 
 test("option summary stays readable", () => {

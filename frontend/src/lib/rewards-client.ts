@@ -3,20 +3,20 @@
 /**
  * Rewards identity for guests is the contact number saved in this browser.
  * Staff sign-in is a separate NextAuth flow and is not used here.
- * When the rewards API is available, the restaurant database is the source of truth.
- * If that store is not reachable, the same rules run against local storage.
+ * The restaurant database is the source of truth for balances and rewards;
+ * local storage only remembers the signed-in number and pending orders.
  */
 
 import { orderFlowPaths } from "@/lib/order-pricing";
 import {
-  ORDER_REWARD_POINTS,
   claimOrders,
   emptyLedger,
   normalizeRewardPhone,
-  redeemReward,
   rewardBalance,
   sortTransactions,
+  type CatalogReward,
   type RewardLedger,
+  type RewardProgram,
   type RewardTx,
 } from "@/lib/rewards";
 
@@ -29,10 +29,26 @@ export type RewardSnapshot = {
   source: "server" | "device";
 };
 
+export type RewardCatalogSnapshot = {
+  program: RewardProgram | null;
+  rewards: CatalogReward[];
+  source: "server" | "device";
+};
+
+/** Result of checking a phone number at checkout. */
+export type CheckoutRewards = {
+  found: boolean;
+  phone: string;
+  balance: number;
+  program: RewardProgram | null;
+  rewards: CatalogReward[];
+};
+
 type SaveInput = {
   restaurantSlug: string;
   phone: string;
   countryCode?: string;
+  name?: string | null;
   orderIds?: string[];
   tableNumber?: number | null;
 };
@@ -40,6 +56,7 @@ type SaveInput = {
 const sessionKey = (slug: string) => `4am-rewards-session:v1:${slug}`;
 const ledgerKey = (slug: string) => `4am-rewards-ledger:v1:${slug}`;
 const pendingKey = (slug: string) => `4am-rewards-pending:v1:${slug}`;
+const catalogKey = (slug: string) => `4am-rewards-catalog:v1:${slug}`;
 
 function readIds(key: string): string[] {
   try {
@@ -102,6 +119,75 @@ export function rewardsEntryPath(slug: string, table: number, orderId?: string) 
   return readRewardSession(slug) ? paths.rewards(orderId) : paths.rewardsJoin(orderId);
 }
 
+function readCachedCatalog(slug: string): RewardCatalogSnapshot | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(catalogKey(slug)) || "null") as RewardCatalogSnapshot | null;
+    if (!parsed || !Array.isArray(parsed.rewards)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function cacheCatalog(slug: string, snapshot: RewardCatalogSnapshot) {
+  try {
+    localStorage.setItem(catalogKey(slug), JSON.stringify(snapshot));
+  } catch {
+    /* Private browsing may block storage; the catalog still works online. */
+  }
+}
+
+export async function loadRewardCatalog(slug: string): Promise<RewardCatalogSnapshot> {
+  try {
+    const res = await fetch(`/api/rewards/catalog?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 503 && data.code === "REWARDS_STORE_UNAVAILABLE") {
+      const cached = readCachedCatalog(slug);
+      if (cached) return cached;
+      throw new Error(data.error || "Could not load rewards.");
+    }
+    if (!res.ok) throw new Error(data.error || "Could not load rewards.");
+    const snapshot: RewardCatalogSnapshot = {
+      program: data.program ?? null,
+      rewards: Array.isArray(data.rewards) ? data.rewards : [],
+      source: "server",
+    };
+    cacheCatalog(slug, snapshot);
+    return snapshot;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      const cached = readCachedCatalog(slug);
+      if (cached) return cached;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Checkout lookup: does this phone number already have a rewards account,
+ * what is the live balance, and which admin-configured rewards exist?
+ * Returns null when the rewards store cannot be reached (checkout still works).
+ */
+export async function lookupRewardsAccount(slug: string, phone: string): Promise<CheckoutRewards | null> {
+  try {
+    const res = await fetch(
+      `/api/rewards?slug=${encodeURIComponent(slug)}&phone=${encodeURIComponent(phone)}`,
+      { cache: "no-store" }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return null;
+    return {
+      found: Boolean(data.account),
+      phone: typeof data.phone === "string" && data.phone ? data.phone : phone,
+      balance: Number(data.balance) || 0,
+      program: data.program ?? null,
+      rewards: Array.isArray(data.rewards) ? data.rewards : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 function snapshotFromLedger(ledger: RewardLedger, phone: string, created: boolean, awardedOrderIds: string[]): RewardSnapshot {
   const transactions = sortTransactions(ledger.accounts[phone]?.transactions ?? []);
   return {
@@ -114,20 +200,21 @@ function snapshotFromLedger(ledger: RewardLedger, phone: string, created: boolea
   };
 }
 
-async function orderDetails(orderIds: string[]): Promise<{ id: string; orderNumber: string; tableNumber: number | null }[]> {
+async function orderDetails(orderIds: string[]): Promise<{ id: string; orderNumber: string; tableNumber: number | null; status: string }[]> {
   const details = await Promise.all(
     orderIds.map(async (id) => {
       try {
         const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, { cache: "no-store" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.order) return { id, orderNumber: id.slice(0, 8).toUpperCase(), tableNumber: null };
+        if (!res.ok || !data.order) return { id, orderNumber: id.slice(0, 8).toUpperCase(), tableNumber: null, status: "" };
         return {
           id,
           orderNumber: String(data.order.orderNumber || id.slice(0, 8).toUpperCase()),
           tableNumber: typeof data.order.table?.tableNumber === "number" ? data.order.table.tableNumber : null,
+          status: String(data.order.status ?? ""),
         };
       } catch {
-        return { id, orderNumber: id.slice(0, 8).toUpperCase(), tableNumber: null };
+        return { id, orderNumber: id.slice(0, 8).toUpperCase(), tableNumber: null, status: "" };
       }
     })
   );
@@ -140,10 +227,13 @@ async function saveLocally(input: SaveInput & { phone: string }): Promise<Reward
   const result = claimOrders(
     ledger,
     input.phone,
-    details.map((order) => ({
-      ...order,
-      tableNumber: order.tableNumber ?? input.tableNumber ?? null,
-    }))
+    details
+      .filter((order) => order.status === "COMPLETED")
+      .map((order) => ({
+        ...order,
+        tableNumber: order.tableNumber ?? input.tableNumber ?? null,
+      })),
+    { welcomeBonus: 10 }
   );
   writeLedger(input.restaurantSlug, result.ledger);
   writeRewardSession(input.restaurantSlug, input.phone);
@@ -205,6 +295,7 @@ export async function saveRewardAccount(input: SaveInput): Promise<RewardSnapsho
     restaurantSlug: input.restaurantSlug,
     phone: normalized.phone,
     countryCode: input.countryCode ?? "+92",
+    name: input.name ?? null,
     orderIds: input.orderIds ?? [],
     tableNumber: input.tableNumber ?? null,
   };
@@ -257,50 +348,15 @@ export async function loadRewardAccount(slug: string, phone: string): Promise<Re
   }
 }
 
-export async function redeemRewardAccount(input: {
-  restaurantSlug: string;
-  phone: string;
-  rewardKey: string;
-  idempotencyKey: string;
-  tableNumber?: number | null;
-}): Promise<RewardSnapshot> {
-  try {
-    const res = await fetch("/api/rewards/redeem", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 503 && data.code === "REWARDS_STORE_UNAVAILABLE") {
-      const ledger = readLedger(input.restaurantSlug);
-      const result = redeemReward(ledger, input.phone, input.rewardKey, input.idempotencyKey, input.tableNumber ?? null);
-      if (result.error) throw new Error(result.error);
-      writeLedger(input.restaurantSlug, result.ledger);
-      return snapshotFromLedger(result.ledger, input.phone, false, []);
-    }
-    if (!res.ok) throw new Error(data.error || "Could not redeem that reward.");
-    return asSnapshot(input.restaurantSlug, data);
-  } catch (error) {
-    if (error instanceof TypeError) {
-      const ledger = readLedger(input.restaurantSlug);
-      const result = redeemReward(ledger, input.phone, input.rewardKey, input.idempotencyKey, input.tableNumber ?? null);
-      if (result.error) throw new Error(result.error);
-      writeLedger(input.restaurantSlug, result.ledger);
-      return snapshotFromLedger(result.ledger, input.phone, false, []);
-    }
-    throw error;
-  }
-}
-
-export async function pointsForOrder(slug: string, orderId: string): Promise<number> {
+export async function pointsForOrder(slug: string, orderId: string): Promise<number | null> {
   const phone = readRewardSession(slug);
-  if (!phone) return ORDER_REWARD_POINTS;
+  if (!phone) return null;
   try {
     const account = await loadRewardAccount(slug, phone);
     const earned = account?.transactions.find((tx) => tx.type === "EARN" && tx.orderId === orderId);
     if (earned) return earned.points;
   } catch {
-    /* Show the placement award when the history cannot be read. */
+    /* No confirmed points; the thank-you card stays hidden. */
   }
-  return ORDER_REWARD_POINTS;
+  return null;
 }

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { Gift } from "lucide-react";
 import { COFFEE } from "@/lib/coffee";
 import { orderFlowPaths } from "@/lib/order-pricing";
-import { ORDER_REWARD_POINTS } from "@/lib/rewards";
 import { pointsForOrder } from "@/lib/rewards-client";
 
 export function ThankYou({
@@ -25,17 +24,15 @@ export function ThankYou({
     let cancelled = false;
     pointsForOrder(slug, orderId)
       .then((earned) => {
-        if (!cancelled) setPoints(earned);
+        if (!cancelled && earned !== null) setPoints(earned);
       })
       .catch(() => {
-        if (!cancelled) setPoints(ORDER_REWARD_POINTS);
+        // Keep the card hidden until real points come back from the server.
       });
     return () => {
       cancelled = true;
     };
   }, [orderId, slug]);
-
-  const earned = points ?? ORDER_REWARD_POINTS;
 
   return (
     <div className="menu-theme relative min-h-screen overflow-hidden">
@@ -46,19 +43,21 @@ export function ThankYou({
         <Image src="/logo.png" alt="4AM" width={84} height={84} className="h-20 w-20 rounded-full object-cover ring-2 ring-white/70" priority />
         <h1 className="font-display mt-6 text-5xl sm:text-6xl">Thank You!</h1>
         <p className="mt-3 text-sm text-white/85 sm:text-base">Your support keeps us going.</p>
-        <div className="mt-8 w-full rounded-[1.5rem] bg-[#fffaf3] px-5 py-5 text-left text-[var(--text)] shadow-[var(--shadow)]">
-          <div className="flex items-center gap-3">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#f3eadf] text-[var(--gold)]">
-              <Gift className="h-5 w-5" aria-hidden />
-            </span>
-            <p className="text-sm leading-relaxed sm:text-base">
-              You&apos;ve earned <span className="font-semibold">{earned} Points</span> with this order.
-            </p>
+        {points !== null && (
+          <div className="mt-8 w-full rounded-[1.5rem] bg-[#fffaf3] px-5 py-5 text-left text-[var(--text)] shadow-[var(--shadow)]">
+            <div className="flex items-center gap-3">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#f3eadf] text-[var(--gold)]">
+                <Gift className="h-5 w-5" aria-hidden />
+              </span>
+              <p className="text-sm leading-relaxed sm:text-base">
+                You&apos;ve earned <span className="font-semibold">{points} Points</span> with this order.
+              </p>
+            </div>
+            <Link href={paths.home} className="menu-btn mt-5">
+              Back to Home Page
+            </Link>
           </div>
-          <Link href={paths.home} className="menu-btn mt-5">
-            Back to Home Page
-          </Link>
-        </div>
+        )}
         <p className="mt-8 text-xs uppercase tracking-[0.18em] text-white/80">Good Food • Great Taste • Authentic Flavors</p>
         <LeafFlourish />
         <p className="font-script mt-2 text-4xl text-[#f3e0c2]">Good Food Good Vibes</p>

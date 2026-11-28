@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Minus, Plus, Search, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Loader2, Minus, Plus, ReceiptText, Search, Trash2, TriangleAlert, UserRound } from "lucide-react";
 import { formatMoney } from "@/lib/utils";
 import { priceRequestedLine, quoteTotals, resolveItemOptions } from "@/lib/order-pricing";
 
@@ -75,6 +75,7 @@ export function WalkingCustomer() {
     );
   }, [categories, search]);
 
+  const cartCount = cart.reduce((count, line) => count + line.quantity, 0);
   const subtotal = cart.reduce((total, item) => total + item.unitPrice * item.quantity, 0);
   const quote = quoteTotals(subtotal);
 
@@ -160,43 +161,57 @@ export function WalkingCustomer() {
 
   return (
     <section className="mx-auto w-full max-w-7xl">
-      <div>
-        <h1 className="font-display text-3xl sm:text-4xl">Walking Customer</h1>
-        <p className="mt-1 text-sm text-[var(--text-muted)]">Build a dine-in order for a walk-in guest.</p>
-      </div>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl sm:text-4xl">Walk-in Customer</h1>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">Build a dine-in order for a walk-in guest.</p>
+        </div>
+        <p className="rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)]">
+          {cartCount} {cartCount === 1 ? "item" : "items"} selected
+        </p>
+      </header>
 
-      <div className="mt-5 grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,27rem)] xl:items-start">
-        <section className="min-w-0">
+      <div className="mt-6 grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,26rem)] xl:items-start">
+        <section className="min-w-0" aria-label="Menu items">
           <label className="relative block">
+            <span className="sr-only">Find menu items</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-dim)]" />
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Find menu items"
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] py-3 pl-10 pr-3 text-sm outline-none focus:border-[var(--gold)]"
+              className="min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--bg-card)] py-2.5 pl-10 pr-3 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--gold)]"
             />
           </label>
+
           {loading ? (
             <div className="mt-5 flex items-center gap-2 text-sm text-[var(--text-muted)]">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading menu…
             </div>
           ) : items.length === 0 ? (
-            <p className="mt-5 rounded-xl border border-[var(--border)] p-5 text-sm text-[var(--text-muted)]">No available menu items found.</p>
+            <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-6 text-center">
+              <p className="text-sm font-medium">No available menu items found.</p>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">Try another search, or check that items are marked available.</p>
+            </div>
           ) : (
             <ul className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
               {items.map((item) => (
-                <li key={item.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-sidebar)] p-3">
+                <li
+                  key={item.id}
+                  className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 shadow-[var(--shadow)] transition hover:border-[var(--gold)]/60"
+                >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs text-[var(--text-dim)]">{item.categoryName}</p>
+                    <p className="truncate text-[11px] font-semibold uppercase tracking-wide text-[var(--gold)]">{item.categoryName}</p>
                     <p className="mt-0.5 truncate text-sm font-semibold">{item.name}</p>
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">{formatMoney(startingPrice(item))}</p>
+                    <p className="mt-1 text-sm font-medium tabular-nums text-[var(--text-muted)]">{formatMoney(startingPrice(item))}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => addItem(item)}
-                    className="min-h-10 shrink-0 rounded-lg bg-[var(--gold)] px-3 text-sm font-semibold text-white hover:opacity-90"
+                    aria-label={`Add ${item.name} to the order`}
+                    className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg bg-[var(--gold)] px-3 text-sm font-semibold text-[var(--gold-bright)] hover:opacity-90"
                   >
-                    Add
+                    <Plus className="h-4 w-4" /> Add
                   </button>
                 </li>
               ))}
@@ -204,11 +219,16 @@ export function WalkingCustomer() {
           )}
         </section>
 
-        <aside className="min-w-0 xl:sticky xl:top-4">
-          <form onSubmit={(event) => void placeOrder(event)} className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-sidebar)] shadow-[var(--shadow)]">
-            <div className="border-b border-[var(--border)] px-4 py-4 sm:px-5">
-              <h2 className="font-display text-2xl">Current Order</h2>
-              <p className="mt-1 text-xs text-[var(--text-muted)]">{cart.reduce((count, line) => count + line.quantity, 0)} items</p>
+        <aside className="min-w-0 xl:sticky xl:top-4" aria-label="Current order">
+          <form onSubmit={(event) => void placeOrder(event)} className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-[var(--shadow)]">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-5">
+              <h2 className="flex items-center gap-2 font-display text-2xl">
+                <ReceiptText className="h-5 w-5 text-[var(--gold)]" aria-hidden />
+                Current Order
+              </h2>
+              <span className="rounded-full bg-[var(--gold)]/10 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--gold-bright)]">
+                {cartCount} {cartCount === 1 ? "item" : "items"}
+              </span>
             </div>
 
             <div className="max-h-[min(36vh,22rem)] min-h-28 overflow-y-auto px-4 py-3 sm:px-5">
@@ -217,24 +237,24 @@ export function WalkingCustomer() {
               ) : (
                 <ul className="grid gap-3">
                   {cart.map((line) => (
-                    <li key={line.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                    <li key={line.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] p-2.5">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium">{line.name}</p>
                         <p className="text-xs text-[var(--text-dim)]">{line.variant} · {formatMoney(line.unitPrice)} each</p>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => updateQuantity(line.key, line.quantity - 1)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)]">
+                        <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => updateQuantity(line.key, line.quantity - 1)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] hover:border-[var(--gold)]/60">
                           <Minus className="h-4 w-4" />
                         </button>
-                        <span className="w-7 text-center text-sm tabular-nums">{line.quantity}</span>
-                        <button type="button" aria-label={`Increase ${line.name}`} onClick={() => updateQuantity(line.key, line.quantity + 1)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)]">
+                        <span className="w-7 text-center text-sm font-semibold tabular-nums" aria-live="polite">{line.quantity}</span>
+                        <button type="button" aria-label={`Increase ${line.name}`} onClick={() => updateQuantity(line.key, line.quantity + 1)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] hover:border-[var(--gold)]/60">
                           <Plus className="h-4 w-4" />
                         </button>
-                        <button type="button" aria-label={`Remove ${line.name}`} onClick={() => updateQuantity(line.key, 0)} className="ml-1 inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-400 hover:bg-red-500/10">
+                        <button type="button" aria-label={`Remove ${line.name}`} onClick={() => updateQuantity(line.key, 0)} className="ml-1 inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-500/10">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
-                      <p className="col-span-2 -mt-2 text-right text-xs font-medium text-[var(--text-muted)]">
+                      <p className="col-span-2 text-right text-xs font-semibold tabular-nums text-[var(--text-muted)]">
                         {formatMoney(line.unitPrice * line.quantity)}
                       </p>
                     </li>
@@ -246,7 +266,7 @@ export function WalkingCustomer() {
             <div className="grid gap-3 border-t border-[var(--border)] px-4 py-4 sm:px-5">
               <label className="grid gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                 Table
-                <select value={tableNumber} onChange={(event) => setTableNumber(event.target.value)} required className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text)]">
+                <select value={tableNumber} onChange={(event) => setTableNumber(event.target.value)} required className="min-h-11 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--gold)]">
                   <option value="">Select active table</option>
                   {tables.map((table) => (
                     <option key={table.id} value={table.tableNumber}>Table {String(table.tableNumber).padStart(2, "0")}</option>
@@ -255,24 +275,30 @@ export function WalkingCustomer() {
               </label>
               <label className="grid gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                 Customer name (optional)
-                <input value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={100} placeholder="Walking Customer" className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--gold)]" />
+                <span className="relative block">
+                  <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-dim)]" />
+                  <input value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={100} placeholder="Walk-in Customer" className="min-h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] pl-9 pr-3 text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--gold)]" />
+                </span>
               </label>
               <label className="grid gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                 Payment method
-                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text)]">
+                <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="min-h-11 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--gold)]">
                   {paymentMethods.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}
                 </select>
               </label>
+
               <dl className="grid gap-1.5 border-t border-[var(--border)] pt-3 text-sm">
-                <div className="flex justify-between text-[var(--text-muted)]"><dt>Subtotal</dt><dd>{formatMoney(quote.subtotal)}</dd></div>
-                <div className="flex justify-between text-[var(--text-muted)]"><dt>Tax (10%)</dt><dd>{formatMoney(quote.tax)}</dd></div>
-                <div className="flex justify-between pt-1 font-semibold"><dt>Total</dt><dd>{formatMoney(quote.total)}</dd></div>
+                <div className="flex justify-between text-[var(--text-muted)]"><dt>Subtotal</dt><dd className="tabular-nums">{formatMoney(quote.subtotal)}</dd></div>
+                <div className="flex justify-between text-[var(--text-muted)]"><dt>Tax ({Math.round(quote.taxRate * 100)}%)</dt><dd className="tabular-nums">{formatMoney(quote.tax)}</dd></div>
+                <div className="flex justify-between border-t border-[var(--border)] pt-2 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{formatMoney(quote.total)}</dd></div>
               </dl>
-              {error && <p role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}
-              {success && <p role="status" className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300"><Check className="mt-0.5 h-4 w-4 shrink-0" />{success}</p>}
-              <button type="submit" disabled={submitting || loading || !cart.length || !tables.length} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--gold)] px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+
+              {error && <p role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}
+              {success && <p role="status" className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700"><Check className="mt-0.5 h-4 w-4 shrink-0" />{success}</p>}
+
+              <button type="submit" disabled={submitting || loading || !cart.length || !tables.length} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--gold)] px-4 text-sm font-semibold text-[var(--gold-bright)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                {submitting ? "Placing order…" : "Place Order"}
+                {submitting ? "Placing order…" : `Place Order · ${formatMoney(quote.total)}`}
               </button>
             </div>
           </form>

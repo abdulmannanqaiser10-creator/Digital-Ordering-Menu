@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json(
     {
-      categories: restaurant.categories,
+      categories: restaurant.categories.filter((category) => category.items.length > 0),
       serverTime: new Date().toISOString(),
     },
     {

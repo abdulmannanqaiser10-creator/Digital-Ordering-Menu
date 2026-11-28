@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { requireStaff } from "@backend/lib/session";
 import { signOut } from "@backend/lib/auth";
-import { ClipboardList, LayoutList, LogOut, UserRoundPlus } from "lucide-react";
+import { ClipboardList, Gift, LayoutList, LogOut, UserRoundPlus } from "lucide-react";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await requireStaff();
@@ -51,7 +51,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2.5 text-xs text-[var(--text-muted)] transition hover:bg-[var(--bg-card)] hover:text-[var(--gold-bright)] sm:text-sm md:mt-1 md:gap-3"
           >
             <UserRoundPlus className="h-4 w-4" />
-            <span>Walking Customer</span>
+            <span>Walk-in Customer</span>
           </Link>
           <Link
             href="/admin/menu"
@@ -59,6 +59,13 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           >
             <LayoutList className="h-4 w-4" />
             <span>Menu Management</span>
+          </Link>
+          <Link
+            href="/admin/rewards"
+            className="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2.5 text-xs text-[var(--text-muted)] transition hover:bg-[var(--bg-card)] hover:text-[var(--gold-bright)] sm:text-sm md:mt-1 md:gap-3"
+          >
+            <Gift className="h-4 w-4" />
+            <span>Rewards</span>
           </Link>
         </nav>
 

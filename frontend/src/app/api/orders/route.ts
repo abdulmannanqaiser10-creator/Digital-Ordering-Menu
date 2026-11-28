@@ -1,8 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@backend/lib/prisma";
 import { generateOrderNumber } from "@backend/lib/orders";
-import { PricingError, composeSpecialRequest, priceOrderRequest } from "@/lib/order-pricing";
+import { PricingError, composeSpecialRequest, priceOrderRequest, quoteTotalsWithDiscount } from "@/lib/order-pricing";
 import { customerOrderSchema, normalizeCustomerContact } from "@/lib/order-request";
+import {
+  RewardHttpError,
+  applyOrderReward,
+  attachOrderToLoyaltyMember,
+  attachOrderToRewardsCustomer,
+  validateOrderReward,
+} from "@/lib/rewards-server";
 
 const orderInclude = {
   items: {
@@ -37,7 +44,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: contact.error }, { status: 400 });
     }
 
-    const { restaurantSlug, tableNumber, sessionId, items, specialRequest } = parsed.data;
+    const { restaurantSlug, tableNumber, sessionId, items, specialRequest, rewardsPhone, rewardId } = parsed.data;
 
     const restaurant = await prisma.restaurant.findUnique({
       where: { slug: restaurantSlug },
@@ -91,6 +98,45 @@ export async function POST(request: Request) {
       throw error;
     }
 
+    // Validate the reward against the priced cart BEFORE any order row exists,
+    // so a blocked reward can never leave a half-discounted order behind.
+    let rewardContext: Awaited<ReturnType<typeof validateOrderReward>> | null = null;
+    if (rewardId) {
+      const phone = rewardsPhone?.trim() || contact.phone;
+      if (!phone) {
+        return NextResponse.json(
+          { error: "Enter the phone number registered with 4AM Rewards to use this reward." },
+          { status: 400 }
+        );
+      }
+      try {
+        rewardContext = await validateOrderReward({
+          restaurantId: restaurant.id,
+          phone,
+          rewardId,
+          lines: priced.lines.map((line) => ({
+            menuItemId: line.menuItemId,
+            itemName: line.itemName,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            subtotal: line.subtotal,
+          })),
+        });
+      } catch (error) {
+        if (error instanceof RewardHttpError) {
+          return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+        }
+        throw error;
+      }
+    }
+
+    // Discount comes off the subtotal first, then the 10% tax is charged on the
+    // discounted amount and added to the bill.
+    const quote = rewardContext
+      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount)
+      : { ...priced.quote, discount: 0 };
+    const orderTotal = quote.total;
+
     const note = composeSpecialRequest(specialRequest, priced.lines);
     let order: Awaited<ReturnType<typeof prisma.order.create>> | null = null;
 
@@ -109,7 +155,11 @@ export async function POST(request: Request) {
             orderType: contact.orderType,
             sessionId: sessionId || null,
             status: "NEW",
-            total: priced.quote.total,
+            total: orderTotal,
+            discountTotal: quote.discount ?? 0,
+            rewardPoints: rewardContext ? rewardContext.reward.pointsCost : null,
+            rewardName: rewardContext ? rewardContext.reward.name : null,
+            customerId: rewardContext?.customerId ?? null,
             items: {
               create: priced.lines.map((line) => ({
                 menuItemId: line.menuItemId,
@@ -123,10 +173,12 @@ export async function POST(request: Request) {
             payments: {
               create: {
                 restaurantId: restaurant.id,
-                amount: priced.quote.total,
+                amount: orderTotal,
                 method: contact.paymentMethod,
                 status: "PENDING",
-                note: "Selected by the customer. Payment is collected at the café.",
+                note: rewardContext
+                  ? `Paid with ${rewardContext.reward.name} reward applied. Collected at the café.`
+                  : "Selected by the customer. Payment is collected at the café.",
               },
             },
           },
@@ -156,7 +208,86 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Failed to place order" }, { status: 500 });
     }
 
-    return NextResponse.json({ order }, { status: 201 });
+    // Deduct the points for the reward. If this fails, the order is restored
+    // to its undiscounted total so the guest is never charged twice or wrongly.
+    let rewardApplied: {
+      id: string;
+      name: string;
+      pointsCost: number;
+      discount: number;
+    } | null = null;
+    let rewardWarning: string | null = null;
+    if (rewardContext) {
+      try {
+        const result = await applyOrderReward({
+          restaurantId: restaurant.id,
+          accountId: rewardContext.accountId,
+          reward: rewardContext.reward,
+          catalogSource: rewardContext.catalogSource,
+          orderId: order.id,
+          tableNumber,
+        });
+        if (result.redeemed) {
+          rewardApplied = {
+            id: rewardContext.reward.id,
+            name: rewardContext.reward.name,
+            pointsCost: rewardContext.reward.pointsCost,
+            discount: rewardContext.discount,
+          };
+        }
+      } catch (error) {
+        console.error("Apply order reward failed:", error);
+        await prisma
+          .$transaction([
+            prisma.order.update({
+              where: { id: order.id },
+              data: { total: priced.quote.total, discountTotal: 0, rewardPoints: null, rewardName: null },
+            }),
+            prisma.payment.updateMany({
+              where: { orderId: order.id, status: "PENDING" },
+              data: { amount: priced.quote.total, note: "Selected by the customer. Payment is collected at the café." },
+            }),
+          ])
+          .catch(() => undefined);
+        rewardWarning = "Your reward could not be applied, so the order was placed at the full price.";
+      }
+    }
+
+    // Placement never earns. The restaurant's Accept Order action credits the
+    // points, so an order that is cancelled or left unaccepted stays at zero.
+    const earnPhone = rewardsPhone?.trim() || contact.phone;
+
+    // Keep the order attributed to the member even when the guest joined with a
+    // different number than the one typed at checkout.
+    if (rewardContext && !rewardContext.customerId) {
+      await attachOrderToRewardsCustomer({
+        restaurantId: restaurant.id,
+        orderId: order.id,
+        accountId: rewardContext.accountId,
+      });
+    }
+
+    // A guest who simply typed their registered number is still a loyalty member;
+    // linking here is what makes Completed Orders / Total Spend count this order.
+    if (!rewardContext) {
+      await attachOrderToLoyaltyMember({
+        restaurantId: restaurant.id,
+        orderId: order.id,
+        phone: earnPhone,
+        customerName: contact.name,
+      });
+    }
+
+    const finalOrder = await prisma.order.findUnique({ where: { id: order.id }, include: orderInclude });
+
+    return NextResponse.json(
+      {
+        order: finalOrder ?? order,
+        reward: rewardApplied,
+        rewardWarning,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("Place order error:", error);
     return NextResponse.json({ error: "Failed to place order" }, { status: 500 });

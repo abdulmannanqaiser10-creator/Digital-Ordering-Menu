@@ -1,26 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
+  BellRing,
+  Check,
+  ChefHat,
   ChevronLeft,
   Coffee,
   Croissant,
   CupSoda,
+  Gift,
   GlassWater,
   Heart,
   IceCream,
+  Loader2,
   MapPin,
   Minus,
   Plus,
+  ReceiptText,
   Search,
+  SearchX,
+  ShoppingBag,
+  Sparkles,
   Trash2,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 import { formatMoney } from "@/lib/utils";
-import { useTableGeofence } from "@/hooks/useTableGeofence";
 import { COFFEE } from "@/lib/coffee";
 import {
   PAYMENT_METHODS,
@@ -33,12 +42,22 @@ import {
   resolveItemOptions,
   priceRequestedLine,
   quoteTotals,
+  quoteTotalsWithDiscount,
   type PaymentMethodId,
 } from "@/lib/order-pricing";
 import { CategoryScroller } from "@/components/customer/CategoryScroller";
 import { CoffeeImage } from "@/components/customer/CoffeeImage";
 import { CustomerFrame, padTable } from "@/components/customer/CustomerFrame";
-import { rememberPlacedOrder, saveRewardAccount, readRewardSession } from "@/lib/rewards-client";
+import {
+  loadRewardAccount,
+  loadRewardCatalog,
+  lookupRewardsAccount,
+  readRewardSession,
+  rememberPlacedOrder,
+  saveRewardAccount,
+  type CheckoutRewards,
+} from "@/lib/rewards-client";
+import { describeRewardValue, rewardApplicability } from "@/lib/rewards";
 
 type MenuItem = {
   id: string;
@@ -94,7 +113,7 @@ type RestaurantInfo = {
 
 type View = "home" | "menu" | "item" | "cart" | "checkout";
 
-function CategoryIcon({ name }: { name: string }) {
+function CategoryIcon({ name, className = "h-5 w-5" }: { name: string; className?: string }) {
   const label = name.toLowerCase();
   const Icon =
     label.includes("ice") || label.includes("cold")
@@ -108,7 +127,14 @@ function CategoryIcon({ name }: { name: string }) {
             : label.includes("pizza") || label.includes("burger") || label.includes("main") || label.includes("pasta")
               ? UtensilsCrossed
               : Coffee;
-  return <Icon className="h-5 w-5" aria-hidden />;
+  return <Icon className={className} aria-hidden />;
+}
+
+function itemBadge(item: MenuItem) {
+  if (item.todaySpecial) return "Today\u2019s special";
+  if (item.featured) return "Chef\u2019s pick";
+  if (item.popular) return "Popular";
+  return null;
 }
 
 function repriceLines(lines: CartLine[], categories: Category[]) {
@@ -184,15 +210,24 @@ export function CustomerMenu({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [serviceBusy, setServiceBusy] = useState<"WAITER" | "BILL" | null>(null);
-  const [hideGeoNote, setHideGeoNote] = useState(false);
   const [detailFor, setDetailFor] = useState<string | null>(null);
   const [detailQty, setDetailQty] = useState(1);
   const [detailVariant, setDetailVariant] = useState("");
   const [detailAddOns, setDetailAddOns] = useState<string[]>([]);
   const [detailInstructions, setDetailInstructions] = useState("");
+  const [rewardOffers, setRewardOffers] = useState<{ id: string; name: string; pointsCost: number }[]>([]);
+  const [checkoutRewards, setCheckoutRewards] = useState<CheckoutRewards | null>(null);
+  const [selectedRewardId, setSelectedRewardId] = useState<string | null>(null);
+  const [rewardsChecking, setRewardsChecking] = useState(false);
   const submitLock = useRef(false);
+  const rewardCardRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const categoriesRef = useRef(categories);
-  categoriesRef.current = categories;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearchRef = useRef(false);
+
+  useEffect(() => {
+    categoriesRef.current = categories;
+  }, [categories]);
 
   const editingOrderId = searchParams.get("orderId");
   const editMode = searchParams.get("mode");
@@ -204,8 +239,6 @@ export function CustomerMenu({
     viewParam === "menu" || viewParam === "item" || viewParam === "cart" || viewParam === "checkout"
       ? viewParam
       : "home";
-
-  const geofence = useTableGeofence(restaurant.slug, tableNumber);
 
   if (initialCategories !== categoriesBaseline) {
     setCategoriesBaseline(initialCategories);
@@ -231,6 +264,71 @@ export function CustomerMenu({
       clearInterval(id);
     };
   }, [restaurant.slug]);
+
+  // Load the active loyalty rewards from the shared database for the home preview.
+  useEffect(() => {
+    if (!restaurant.slug) return;
+    let cancelled = false;
+    loadRewardCatalog(restaurant.slug)
+      .then((snapshot) => {
+        if (!cancelled) setRewardOffers(snapshot.rewards);
+      })
+      .catch(() => {
+        // The rewards preview is optional; the rewards page itself surfaces errors.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [restaurant.slug]);
+
+  // Prefill checkout contact details from the customer's saved rewards account.
+  useEffect(() => {
+    if (view !== "checkout" || isEditMode) return;
+    const sessionPhone = readRewardSession(restaurant.slug);
+    if (!sessionPhone) return;
+    let cancelled = false;
+    loadRewardAccount(restaurant.slug, sessionPhone)
+      .then((account) => {
+        if (cancelled || !account) return;
+        setCustomerPhone((current) => current || account.phone);
+      })
+      .catch(() => {
+        // No saved account yet; leave the fields blank for the customer to fill.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, isEditMode, restaurant.slug]);
+
+  // Returning customer: look the number up so the balance and rewards appear live.
+  useEffect(() => {
+    if (view !== "checkout" || isEditMode) {
+      return;
+    }
+    const phone = customerPhone.trim();
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (phone.length < 6) {
+        if (!cancelled) {
+          setCheckoutRewards(null);
+          setSelectedRewardId(null);
+          setRewardsChecking(false);
+        }
+        return;
+      }
+      setRewardsChecking(true);
+      void lookupRewardsAccount(restaurant.slug, phone).then((result) => {
+        if (cancelled) return;
+        setCheckoutRewards(result);
+        if (!result?.found) setSelectedRewardId(null);
+        setRewardsChecking(false);
+      });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [customerPhone, isEditMode, restaurant.slug, view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -338,6 +436,8 @@ export function CustomerMenu({
   useEffect(() => {
     if (!cartReady) return;
     let dropped = 0;
+    // The fetched menu is the source of truth; reconcile the saved cart whenever it changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCart((current) => {
       const result = repriceLines(current, categories);
       dropped = result.dropped;
@@ -368,25 +468,95 @@ export function CustomerMenu({
     return () => clearTimeout(id);
   }, [toast]);
 
+  // Focus the search field after the header search icon opens the menu view.
+  useEffect(() => {
+    if (view !== "menu" || !focusSearchRef.current) return;
+    focusSearchRef.current = false;
+    const id = window.setTimeout(() => searchRef.current?.focus(), 90);
+    return () => window.clearTimeout(id);
+  }, [view]);
+
   const itemsById = useMemo(
     () => new Map(categories.flatMap((category) => category.items).map((item) => [item.id, item])),
     [categories]
   );
 
-  const visibleItems = useMemo(() => {
-    const source =
-      activeCategory === "all"
-        ? categories.flatMap((category) => category.items.filter((item) => item.available))
-        : (categories.find((category) => category.id === activeCategory)?.items ?? []).filter((item) => item.available);
-    const query = search.trim().toLowerCase();
-    if (!query) return source;
-    return source.filter(
-      (item) => item.name.toLowerCase().includes(query) || (item.description?.toLowerCase().includes(query) ?? false)
-    );
-  }, [activeCategory, categories, search]);
+  const itemCategoryNames = useMemo(
+    () =>
+      new Map(
+        categories.flatMap((category) => category.items.map((item) => [item.id, category.name] as const))
+      ),
+    [categories]
+  );
 
-  const quote = quoteTotals(cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0));
+  const deferredSearch = useDeferredValue(search);
+  const normalizedQuery = deferredSearch.trim().toLowerCase();
+  const searching = normalizedQuery.length > 0;
+
+  const visibleItems = useMemo(() => {
+    const available = categories.flatMap((category) => category.items.filter((item) => item.available));
+    if (normalizedQuery) {
+      const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+      return available.filter((item) => {
+        const haystack = `${item.name} ${item.description ?? ""} ${itemCategoryNames.get(item.id) ?? ""}`.toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      });
+    }
+    if (activeCategory === "all") return available;
+    return available.filter((item) => item.categoryId === activeCategory);
+  }, [activeCategory, categories, itemCategoryNames, normalizedQuery]);
+
+  const navCategories = useMemo(
+    () => categories.filter((category) => category.items.some((item) => item.available)),
+    [categories]
+  );
+
+  const availableItems = useMemo(
+    () => categories.flatMap((category) => category.items).filter((item) => item.available),
+    [categories]
+  );
+
+  const cartSubtotal = useMemo(
+    () => cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0),
+    [cart]
+  );
+  const quote = quoteTotals(cartSubtotal);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+
+  const rewardLines = useMemo(
+    () =>
+      cart.map((line) => ({
+        menuItemId: line.menuItemId,
+        unitPrice: line.unitPrice,
+        subtotal: line.unitPrice * line.quantity,
+      })),
+    [cart]
+  );
+  const rewardPoints = checkoutRewards?.found ? checkoutRewards.balance : 0;
+  const rewardChoices = useMemo(() => {
+    if (!checkoutRewards?.found || !checkoutRewards.program?.enabled) return [];
+    return checkoutRewards.rewards.map((reward) => ({
+      reward,
+      check: rewardApplicability(reward, rewardPoints, rewardLines),
+    }));
+  }, [checkoutRewards, rewardPoints, rewardLines]);
+  const selectedRewardChoice = rewardChoices.find((choice) => choice.reward.id === selectedRewardId) ?? null;
+  const rewardDiscount = selectedRewardChoice?.check.eligible ? selectedRewardChoice.check.discount : 0;
+  // Matches the server: the reward comes off the order amount, then 10% tax is
+  // charged on the discounted amount.
+  const checkoutQuote = quoteTotalsWithDiscount(cartSubtotal, rewardDiscount);
+
+  // Drop a selected reward as soon as it no longer applies (cart or balance changed).
+  const [rewardChoicesSeen, setRewardChoicesSeen] = useState(rewardChoices);
+  if (rewardChoicesSeen !== rewardChoices) {
+    setRewardChoicesSeen(rewardChoices);
+    if (
+      selectedRewardId &&
+      !rewardChoices.some((choice) => choice.reward.id === selectedRewardId && choice.check.eligible)
+    ) {
+      setSelectedRewardId(null);
+    }
+  }
   const detailItem = itemId ? itemsById.get(itemId) ?? null : null;
   if (view === "item" && itemId && detailItem && detailFor !== itemId) {
     const parsed = resolveItemOptions(detailItem);
@@ -396,7 +566,6 @@ export function CustomerMenu({
     setDetailQty(1);
     setDetailInstructions("");
   }
-  const availableItems = categories.flatMap((category) => category.items).filter((item) => item.available);
   const featured = availableItems.filter((item) => item.featured || item.todaySpecial || item.popular).slice(0, 4);
   const spotlight =
     availableItems.find((item) => /biryani/i.test(item.name)) ??
@@ -421,6 +590,21 @@ export function CustomerMenu({
     }
     const query = params.toString();
     router.push(query ? `${pathname}?${query}` : pathname);
+  }
+
+  function openSearch() {
+    focusSearchRef.current = true;
+    if (view === "menu") {
+      focusSearchRef.current = false;
+      window.setTimeout(() => searchRef.current?.focus(), 30);
+      return;
+    }
+    go("menu", { category: "all" });
+  }
+
+  function clearSearch() {
+    setSearch("");
+    searchRef.current?.focus();
   }
 
   function saveCart(recipe: (current: CartLine[]) => CartLine[]) {
@@ -484,7 +668,8 @@ export function CustomerMenu({
       };
       saveCart((current) => mergeCartLine(current, line));
       flash("Added to cart");
-      go("cart");
+      // Back to the menu so the guest can keep browsing; the View Cart bar is waiting there.
+      go("menu");
     } catch (caught) {
       flash(caught instanceof PricingError ? caught.message : "Could not add this item.");
     }
@@ -525,6 +710,8 @@ export function CustomerMenu({
           orderType,
           paymentMethod,
           sessionId,
+          rewardsPhone: selectedRewardChoice?.check.eligible && checkoutRewards?.found ? checkoutRewards.phone : null,
+          rewardId: selectedRewardChoice?.check.eligible ? selectedRewardChoice.reward.id : null,
           items: cart.map((line) => ({
             menuItemId: line.menuItemId,
             quantity: line.quantity,
@@ -537,6 +724,9 @@ export function CustomerMenu({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Could not place the order.");
+        if (data.code === "REWARDS_ACCOUNT_REQUIRED" || data.code === "REWARD_BALANCE_CHANGED") {
+          setSelectedRewardId(null);
+        }
         return;
       }
       const orderId = data.order?.id as string | undefined;
@@ -547,6 +737,8 @@ export function CustomerMenu({
       sessionStorage.removeItem(cartStorageKey);
       sessionStorage.removeItem(submitStorageKey);
       saveCart(() => []);
+      setSelectedRewardId(null);
+      setCheckoutRewards(null);
       rememberPlacedOrder(restaurant.slug, orderId);
       const rewardPhone = readRewardSession(restaurant.slug);
       if (rewardPhone) {
@@ -562,7 +754,13 @@ export function CustomerMenu({
           /* The order is already saved. Points stay pending until rewards opens. */
         }
       }
-      router.push(paths.order(orderId, "confirm") + (isEditMode ? "&updated=1" : ""));
+      const confirm = new URLSearchParams();
+      confirm.set("view", "confirm");
+      if (isEditMode) confirm.set("updated", "1");
+      if (data.reward?.name) confirm.set("applied", String(data.reward.name));
+      if (data.rewardWarning) confirm.set("warn", "1");
+      if (typeof data.pointsEarned === "number" && data.pointsEarned > 0) confirm.set("pts", String(data.pointsEarned));
+      router.push(`${paths.order(orderId)}?${confirm.toString()}`);
     } catch {
       setError("Network error. You can try again. If the order already went through, this will open the same order.");
     } finally {
@@ -571,16 +769,6 @@ export function CustomerMenu({
     }
   }
 
-  const awayFromTable = geofence.status === "active" && geofence.locked && !geofence.bypassed;
-  const showGeoNote =
-    !hideGeoNote &&
-    (awayFromTable ||
-      geofence.status === "denied" ||
-      geofence.status === "unsupported" ||
-      geofence.status === "insecure" ||
-      geofence.status === "error" ||
-      (geofence.status === "requesting" && Boolean(geofence.message)) ||
-      (geofence.bypassed && Boolean(geofence.message)));
   const detailParsed = detailItem ? resolveItemOptions(detailItem) : null;
   let detailQuote: { unitPrice: number; subtotal: number } | null = null;
   let detailError: string | null = null;
@@ -608,317 +796,648 @@ export function CustomerMenu({
       homeHref={paths.home}
       menuHref={paths.menu}
       cartHref={paths.cart}
+      onSearch={openSearch}
       service={{
         busy: serviceBusy,
         onWaiter: () => sendTableRequest("WAITER"),
         onBill: () => sendTableRequest("BILL"),
       }}
     >
-      {showGeoNote && (
-        <div
-          className={`mb-4 rounded-2xl border px-4 py-3 text-sm ${
-            awayFromTable
-              ? "border-amber-300 bg-amber-50 text-[var(--text)]"
-              : "border-[var(--border)] bg-white text-[var(--text-muted)]"
-          }`}
-          role="status"
-        >
-          <div className="flex items-start gap-3">
-            <MapPin className={`mt-0.5 h-5 w-5 shrink-0 ${awayFromTable ? "text-amber-700" : "text-[var(--gold)]"}`} aria-hidden />
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-[var(--text)]">
-                {awayFromTable
-                  ? "Table location check"
-                  : geofence.status === "requesting"
-                    ? "Finding your table"
-                    : "Location notice"}
+      {view === "home" && (
+        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,0.85fr)] lg:items-start lg:gap-7">
+          <section className="animate-fade-up relative min-h-[22rem] overflow-hidden rounded-[2rem] shadow-[var(--shadow)] sm:min-h-[28rem] lg:min-h-[34rem]">
+            <CoffeeImage
+              src={restaurant.coverImage || COFFEE.hero}
+              alt={`${restaurant.name} dining`}
+              className="absolute inset-0 h-full w-full object-cover"
+              priority
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/10" />
+            <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-4 sm:p-6">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/90 backdrop-blur">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden /> Digital menu
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/90 backdrop-blur">
+                <MapPin className="h-3.5 w-3.5" aria-hidden /> Table {padTable(tableNumber)}
+              </span>
+            </div>
+            <div className="relative flex h-full min-h-[22rem] flex-col justify-end p-5 text-white sm:min-h-[28rem] sm:p-8 lg:min-h-[34rem] lg:p-10">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-white/75">Welcome to</p>
+              <h1 className="menu-title mt-2 text-5xl text-white sm:text-7xl lg:text-8xl">{restaurant.name}</h1>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-white/85 sm:text-base">
+                {restaurant.description || "Authentic flavors, freshly prepared and served with care."}
               </p>
-              <p className="mt-1 leading-relaxed">
-                {geofence.message ||
-                  "Location access is off, so the table-distance check is paused. You can still order from this table link."}
-              </p>
-              {geofence.distanceM !== null && awayFromTable && (
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  About {geofence.distanceM}m from your table pin · limit ~{Math.round(geofence.limitM)}m
-                </p>
-              )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(geofence.status === "error" || geofence.status === "denied" || awayFromTable) && (
-                  <button type="button" className="rounded-full border border-[var(--border)] bg-white px-3 py-2 text-xs font-semibold" onClick={() => geofence.retry()}>
-                    Retry location
-                  </button>
-                )}
-                {awayFromTable && (
-                  <button type="button" className="rounded-full border border-[var(--border)] bg-white px-3 py-2 text-xs font-semibold" onClick={() => geofence.resetOrigin()}>
-                    Reset table pin
-                  </button>
-                )}
-                {(awayFromTable || geofence.status === "error" || geofence.status === "denied" || geofence.status === "unsupported" || geofence.status === "insecure") && (
-                  <button type="button" className="rounded-full bg-[var(--gold)] px-3 py-2 text-xs font-semibold text-[#fffaf3]" onClick={() => geofence.continueWithoutLocation()}>
-                    Continue without location
-                  </button>
-                )}
-                <button type="button" className="rounded-full px-3 py-2 text-xs font-semibold text-[var(--gold-bright)]" onClick={() => setHideGeoNote(true)}>
-                  Dismiss
+              <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                <button type="button" onClick={() => go("menu")} className="menu-btn menu-btn--inline">
+                  Explore menu <ArrowRight className="h-4 w-4" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={openSearch}
+                  className="menu-btn-secondary menu-btn--inline menu-btn--on-dark"
+                >
+                  <Search className="h-4 w-4" aria-hidden /> Search items
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {view === "home" && (
-        <div className="page-shell grid w-full max-w-5xl gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.85fr)] lg:items-start lg:gap-6">
-          <section className="relative min-h-[20rem] overflow-hidden rounded-[1.75rem] shadow-[var(--shadow)] sm:min-h-[26rem] lg:min-h-[32rem]">
-            <CoffeeImage src={COFFEE.hero} alt="Signature dishes at 4AM" className="absolute inset-0 h-full w-full object-cover" priority />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/45 to-black/20" />
-            <div className="relative flex h-full min-h-[20rem] flex-col justify-end p-5 text-white sm:min-h-[26rem] sm:p-8 lg:min-h-[32rem]">
-              <p className="text-xs font-semibold uppercase tracking-[0.28em]">Welcome to</p>
-              <h1 className="font-display mt-2 text-5xl leading-none sm:text-7xl lg:text-8xl">4AM</h1>
-              <p className="mt-3 max-w-md text-sm text-white/90 sm:text-base">Authentic Desi Flavors, Freshly Cooked.</p>
-              <button type="button" onClick={() => go("menu")} className="menu-btn mt-6 w-full max-w-xs sm:w-auto">
-                Explore Menu <ArrowRight className="h-4 w-4" />
-              </button>
             </div>
           </section>
 
           <div className="grid min-w-0 gap-4">
             {spotlight && (
-              <button type="button" onClick={() => go("item", { item: spotlight.id })} className="menu-card p-3 text-left">
-                <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
-                  <CoffeeImage src={spotlight.imageUrl || COFFEE.hero} alt={spotlight.name} className="h-24 w-full rounded-2xl object-cover sm:h-28" />
-                  <span className="min-w-0">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--gold)]">Our Signature</span>
-                    <span className="mt-1 block font-display text-xl leading-tight sm:text-2xl">{spotlight.name}</span>
-                    <span className="mt-1 line-clamp-2 block text-xs text-[var(--text-muted)]">{spotlight.description}</span>
-                    <span className="mt-2 block text-sm font-semibold">{formatMoney(spotlight.price)}</span>
+              <button
+                type="button"
+                onClick={() => go("item", { item: spotlight.id })}
+                className="menu-card menu-card-hover group animate-fade-up overflow-hidden text-left"
+                style={{ animationDelay: "80ms" }}
+              >
+                <div className="menu-media relative h-36 w-full sm:h-40">
+                  <CoffeeImage
+                    src={spotlight.imageUrl || COFFEE.hero}
+                    alt={spotlight.name}
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+                  {itemBadge(spotlight) && (
+                    <span className="menu-badge absolute left-3 top-3">{itemBadge(spotlight)}</span>
+                  )}
+                </div>
+                <div className="p-4">
+                  <span className="menu-eyebrow">Our signature</span>
+                  <span className="mt-1.5 flex items-start justify-between gap-3">
+                    <span className="font-display block text-xl leading-tight sm:text-2xl">{spotlight.name}</span>
+                    <span className="shrink-0 rounded-full bg-[var(--gold-soft)] px-2.5 py-1 text-sm font-bold text-[var(--gold-bright)]">
+                      {formatMoney(spotlight.price)}
+                    </span>
+                  </span>
+                  <span className="mt-1.5 line-clamp-2 block text-xs leading-relaxed text-[var(--text-muted)]">
+                    {spotlight.description}
+                  </span>
+                  <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--gold-bright)]">
+                    View dish <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                   </span>
                 </div>
               </button>
             )}
+
             {activeOrder && (activeOrder.status === "NEW" || activeOrder.status === "ACCEPTED") && (
-              <Link href={`${paths.menu}&orderId=${encodeURIComponent(activeOrder.id)}&mode=edit`} className="menu-card block px-4 py-3 text-sm font-semibold text-[var(--gold-bright)]">
-                Edit {activeOrder.orderNumber}
+              <Link
+                href={`${paths.menu}&orderId=${encodeURIComponent(activeOrder.id)}&mode=edit`}
+                className="menu-card menu-card-hover flex items-center justify-between gap-3 px-4 py-3.5 text-sm font-semibold text-[var(--gold-bright)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ReceiptText className="h-4 w-4" aria-hidden /> Edit {activeOrder.orderNumber}
+                </span>
+                <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>
+            )}
+
+            <div className="menu-card animate-fade-up p-4" style={{ animationDelay: "140ms" }}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="menu-eyebrow">At your table</span>
+                <span className="menu-chip">Table {padTable(tableNumber)}</span>
+              </div>
+              <div className="mt-3 grid gap-2">
+                <button
+                  type="button"
+                  disabled={serviceBusy !== null}
+                  onClick={() => sendTableRequest("WAITER")}
+                  className="flex min-h-12 items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-left text-sm font-medium transition-colors hover:border-[var(--gold)] disabled:opacity-60"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--gold-soft)] text-[var(--gold-bright)]">
+                    <BellRing className="h-4 w-4" aria-hidden />
+                  </span>
+                  {serviceBusy === "WAITER" ? "Calling your waiter…" : "Call waiter"}
+                </button>
+                <button
+                  type="button"
+                  disabled={serviceBusy !== null}
+                  onClick={() => sendTableRequest("BILL")}
+                  className="flex min-h-12 items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-left text-sm font-medium transition-colors hover:border-[var(--gold)] disabled:opacity-60"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--gold-soft)] text-[var(--gold-bright)]">
+                    <ReceiptText className="h-4 w-4" aria-hidden />
+                  </span>
+                  {serviceBusy === "BILL" ? "Requesting your bill…" : "Request bill"}
+                </button>
+              </div>
+            </div>
+
+            {rewardOffers.length > 0 && (
+              <div className="menu-card animate-fade-up p-4" style={{ animationDelay: "200ms" }}>
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 font-display text-xl">
+                    <Gift className="h-5 w-5 text-[var(--gold)]" aria-hidden />
+                    Rewards
+                  </h2>
+                  <Link href={paths.rewards()} className="text-xs font-semibold text-[var(--gold-bright)] hover:underline">
+                    View all
+                  </Link>
+                </div>
+                <ul className="mt-3 grid gap-2">
+                  {rewardOffers.slice(0, 3).map((reward) => (
+                    <li key={reward.id} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate">{reward.name}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--gold-soft)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--gold-bright)]">
+                        {reward.pointsCost.toLocaleString()} pts
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
 
           <div className="min-w-0 lg:col-span-2">
-            {categories.length === 0 ? (
+            {navCategories.length === 0 ? (
               <p className="text-sm text-[var(--text-muted)]">The menu is being updated. Please check again in a moment.</p>
             ) : (
-              <CategoryScroller label="Food categories">
-                <button
-                  type="button"
-                  onClick={() => go("menu", { category: "all" })}
-                  className="menu-card flex h-24 w-24 flex-col items-center justify-center gap-2 text-xs font-medium"
-                >
-                  <span className="text-[var(--gold)]">
-                    <Coffee className="h-5 w-5" aria-hidden />
-                  </span>
-                  All
-                </button>
-                {categories.map((category) => (
+              <section className="animate-fade-up" style={{ animationDelay: "160ms" }}>
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <p className="menu-eyebrow">Browse the menu</p>
+                    <h2 className="menu-title mt-1 text-2xl sm:text-3xl">What are you craving?</h2>
+                  </div>
                   <button
-                    key={category.id}
                     type="button"
-                    onClick={() => go("menu", { category: category.id })}
-                    className="menu-card flex h-24 w-28 flex-col items-center justify-center gap-2 px-2 text-center text-xs font-medium"
+                    onClick={() => go("menu", { category: "all" })}
+                    className="shrink-0 text-xs font-semibold text-[var(--gold-bright)] hover:underline"
                   >
-                    <span className="text-[var(--gold)]">
-                      <CategoryIcon name={category.name} />
-                    </span>
-                    <span className="line-clamp-2">{category.name}</span>
+                    Full menu
                   </button>
+                </div>
+                <div className="mt-3">
+                  <CategoryScroller label="Food categories">
+                    <button
+                      type="button"
+                      onClick={() => go("menu", { category: "all" })}
+                      className="menu-card menu-card-hover group relative h-40 w-32 overflow-hidden text-left sm:h-44 sm:w-36"
+                    >
+                      <CoffeeImage
+                        src={spotlight?.imageUrl || COFFEE.hero}
+                        alt=""
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                      <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+                      <span className="absolute inset-x-0 bottom-0 p-3 text-white">
+                        <Coffee className="h-4 w-4" aria-hidden />
+                        <span className="mt-1 block font-display text-lg leading-tight">Everything</span>
+                        <span className="text-[10px] uppercase tracking-[0.16em] text-white/75">
+                          {availableItems.length} dishes
+                        </span>
+                      </span>
+                    </button>
+                    {navCategories.map((category) => {
+                      const preview = category.items.find((item) => item.available);
+                      return (
+                        <button
+                          key={category.id}
+                          type="button"
+                          onClick={() => go("menu", { category: category.id })}
+                          className="menu-card menu-card-hover group relative h-40 w-32 overflow-hidden text-left sm:h-44 sm:w-36"
+                        >
+                          <CoffeeImage
+                            src={preview?.imageUrl || COFFEE.fallback}
+                            alt=""
+                            className="absolute inset-0 h-full w-full object-cover"
+                          />
+                          <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+                          <span className="absolute inset-x-0 bottom-0 p-3 text-white">
+                            <CategoryIcon name={category.name} className="h-4 w-4" />
+                            <span className="mt-1 line-clamp-2 block font-display text-lg leading-tight">
+                              {category.name}
+                            </span>
+                            <span className="text-[10px] uppercase tracking-[0.16em] text-white/75">
+                              {category.items.filter((item) => item.available).length} items
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </CategoryScroller>
+                </div>
+              </section>
+            )}
+          </div>
+
+          {featured.length > 0 && (
+            <section className="min-w-0 lg:col-span-2">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <p className="menu-eyebrow flex items-center gap-1.5">
+                    <ChefHat className="h-3.5 w-3.5" aria-hidden /> Chef&apos;s picks
+                  </p>
+                  <h2 className="menu-title mt-1 text-2xl sm:text-3xl">Worth coming back for</h2>
+                </div>
+              </div>
+              <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {featured.map((item) => (
+                  <li key={item.id} className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => go("item", { item: item.id })}
+                      className="menu-card menu-card-hover group block h-full w-full overflow-hidden text-left"
+                    >
+                      <span className="menu-media relative block aspect-[4/3] w-full">
+                        <CoffeeImage
+                          src={item.imageUrl || COFFEE.fallback}
+                          alt={item.name}
+                          className="h-full w-full object-cover"
+                        />
+                        {itemBadge(item) && <span className="menu-badge absolute left-2.5 top-2.5">{itemBadge(item)}</span>}
+                      </span>
+                      <span className="block p-3.5">
+                        <span className="block truncate font-display text-lg leading-tight">{item.name}</span>
+                        <span className="mt-1 block text-sm font-bold text-[var(--gold-bright)]">
+                          {formatMoney(item.price)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
                 ))}
-              </CategoryScroller>
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+
+      {view === "menu" && (
+        <div className="animate-fade-in">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <button
+                type="button"
+                onClick={() => go("home")}
+                className="mb-2 inline-flex min-h-9 items-center gap-1 text-sm font-medium text-[var(--gold-bright)]"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden /> Home
+              </button>
+              <p className="menu-eyebrow">The menu</p>
+              <h1 className="menu-title mt-1 text-3xl sm:text-4xl">Crafted fresh.</h1>
+              <p className="mt-1.5 max-w-lg text-sm text-[var(--text-muted)]">
+                Search the full menu or browse by category. Every dish is prepared to order.
+              </p>
+            </div>
+            <span className="menu-chip">
+              <UtensilsCrossed className="h-3.5 w-3.5" aria-hidden /> {availableItems.length} dishes
+            </span>
+          </div>
+
+          <div className="sticky-search sticky z-30 -mx-4 mt-4 border-y border-[var(--border)]/70 bg-[rgba(246,240,230,0.94)] px-4 py-2.5 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+            <div role="search" className="relative">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 h-[1.15rem] w-[1.15rem] -translate-y-1/2 text-[var(--gold)]"
+                aria-hidden
+              />
+              <input
+                ref={searchRef}
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                spellCheck={false}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    clearSearch();
+                  }
+                }}
+                placeholder="Search Items"
+                aria-label="Search Items"
+                aria-controls="menu-results"
+                className="menu-input menu-search"
+              />
+              {search && (
+                <button type="button" onClick={clearSearch} className="menu-search-clear" aria-label="Clear search">
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              )}
+            </div>
+            {!searching && (
+              <div className="mt-2.5">
+                <CategoryScroller label="Menu categories">
+                  <button
+                    type="button"
+                    aria-pressed={activeCategory === "all"}
+                    onClick={() => go("menu", { category: "all" })}
+                    className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
+                      activeCategory === "all"
+                        ? "bg-[var(--gold)] text-[#fffaf3]"
+                        : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {navCategories.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      aria-pressed={activeCategory === category.id}
+                      onClick={() => go("menu", { category: category.id })}
+                      className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
+                        activeCategory === category.id
+                          ? "bg-[var(--gold)] text-[#fffaf3]"
+                          : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
+                      }`}
+                    >
+                      {category.name}
+                    </button>
+                  ))}
+                </CategoryScroller>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-live="polite">
+            <p className="text-sm text-[var(--text-muted)]" role="status">
+              {searching ? (
+                <>
+                  <span className="font-semibold text-[var(--text)]">{visibleItems.length}</span>{" "}
+                  {visibleItems.length === 1 ? "result" : "results"} for{" "}
+                  <span className="font-medium text-[var(--text)]">&ldquo;{deferredSearch.trim()}&rdquo;</span>
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-[var(--text)]">{visibleItems.length}</span> items
+                </>
+              )}
+            </p>
+            {searching ? (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-white/70 px-3 text-xs font-semibold text-[var(--gold-bright)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden /> Clear search
+              </button>
+            ) : activeCategory !== "all" ? (
+              <button
+                type="button"
+                onClick={() => go("menu", { category: "all" })}
+                className="text-xs font-semibold text-[var(--gold-bright)] hover:underline"
+              >
+                Show all categories
+              </button>
+            ) : null}
+          </div>
+
+          <div id="menu-results">
+            {visibleItems.length === 0 ? (
+              <div className="menu-card mt-4 px-5 py-10 text-center sm:py-14">
+                <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg-soft)] text-[var(--gold-bright)]">
+                  <SearchX className="h-7 w-7" aria-hidden />
+                </span>
+                <h2 className="menu-title mt-4 text-2xl">No items found</h2>
+                <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
+                  {searching ? (
+                    <>
+                      We couldn&apos;t find anything matching{" "}
+                      <span className="font-medium text-[var(--text)]">&ldquo;{deferredSearch.trim()}&rdquo;</span>. Try a
+                      different dish, drink, or category.
+                    </>
+                  ) : (
+                    "There are no items in this category right now."
+                  )}
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {searching && (
+                    <button type="button" onClick={clearSearch} className="menu-btn menu-btn--inline">
+                      <X className="h-4 w-4" aria-hidden /> Clear search
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      go("menu", { category: "all" });
+                    }}
+                    className="menu-btn-secondary menu-btn--inline"
+                  >
+                    View full menu
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {visibleItems.map((item, index) => {
+                  const badge = itemBadge(item);
+                  const categoryName = itemCategoryNames.get(item.id);
+                  return (
+                    <li
+                      key={item.id}
+                      className="min-w-0 animate-fade-up"
+                      style={{ animationDelay: `${Math.min(index * 35, 280)}ms` }}
+                    >
+                      <article className="menu-card menu-card-hover group flex h-full items-stretch gap-3 p-2.5 md:block md:p-0">
+                        <button
+                          type="button"
+                          onClick={() => go("item", { item: item.id })}
+                          className="menu-media relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl md:aspect-[4/3] md:h-auto md:w-full md:rounded-none"
+                          aria-label={`View ${item.name}`}
+                        >
+                          <CoffeeImage
+                            src={item.imageUrl || COFFEE.fallback}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
+                          />
+                          {badge && (
+                            <span className="menu-badge absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate">
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                        <div className="flex min-w-0 flex-1 flex-col px-0.5 md:p-4">
+                          <button
+                            type="button"
+                            onClick={() => go("item", { item: item.id })}
+                            className="min-w-0 text-left"
+                          >
+                            {searching && categoryName && (
+                              <span className="menu-eyebrow block truncate">{categoryName}</span>
+                            )}
+                            <span className="mt-0.5 line-clamp-2 block font-display text-lg leading-snug">
+                              {item.name}
+                            </span>
+                            <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-[var(--text-muted)]">
+                              {item.description}
+                            </span>
+                          </button>
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+                            <span className="text-sm font-bold text-[var(--gold-bright)]">
+                              {formatMoney(item.price)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => go("item", { item: item.id })}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--gold)] px-3 text-[11px] font-bold uppercase tracking-wide text-[#fffaf3] transition hover:bg-[var(--gold-bright)]"
+                              aria-label={`Add ${item.name}`}
+                            >
+                              <Plus className="h-3.5 w-3.5" aria-hidden /> Add
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         </div>
       )}
 
-      {view === "menu" && (
-        <div className="page-shell w-full max-w-5xl">
-          <section className="min-w-0">
-            <button type="button" onClick={() => go("home")} className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-[var(--gold-bright)]">
-              <ChevronLeft className="h-4 w-4" /> Home
-            </button>
-            <h1 className="font-display text-4xl">Our Menu</h1>
-            <p className="text-sm text-[var(--text-muted)]">Freshly made. Always.</p>
-            <label className="mt-4 block">
-              <span className="sr-only">Search for dishes</span>
-              <span className="relative block">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-dim)]" />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search for dishes..."
-                  className="menu-input pl-10"
-                />
-              </span>
-            </label>
-            <div className="sticky top-[4.25rem] z-20 -mx-3 mt-4 bg-[var(--bg)]/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-              <CategoryScroller label="Menu categories">
-                <button
-                  type="button"
-                  aria-pressed={activeCategory === "all"}
-                  onClick={() => go("menu", { category: "all" })}
-                  className={`rounded-full px-4 py-2 text-sm font-medium ${
-                    activeCategory === "all" ? "bg-[var(--gold)] text-[#fffaf3]" : "border border-[var(--border)] bg-white text-[var(--text-muted)]"
-                  }`}
-                >
-                  All
-                </button>
-                {categories.map((category) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    aria-pressed={activeCategory === category.id}
-                    onClick={() => go("menu", { category: category.id })}
-                    className={`rounded-full px-4 py-2 text-sm font-medium ${
-                      activeCategory === category.id
-                        ? "bg-[var(--gold)] text-[#fffaf3]"
-                        : "border border-[var(--border)] bg-white text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {category.name}
-                  </button>
-                ))}
-              </CategoryScroller>
-            </div>
-            <p className="sr-only">{visibleItems.length} items</p>
-            {visibleItems.length === 0 ? (
-              <div className="menu-card mt-4 p-6 text-center">
-                <p className="font-display text-2xl">Nothing matches</p>
-                <p className="mt-2 text-sm text-[var(--text-muted)]">Try another search or category.</p>
-                <button type="button" className="menu-btn mt-4" onClick={() => { setSearch(""); go("menu", { category: "all" }); }}>
-                  Clear search
-                </button>
-              </div>
-            ) : (
-              <ul className="mt-4 grid gap-3 md:grid-cols-2">
-                {visibleItems.map((item) => (
-                  <li key={item.id} className="min-w-0">
-                    <article className="menu-card flex h-full items-center gap-3 p-2.5">
-                      <button type="button" className="shrink-0 rounded-xl" onClick={() => go("item", { item: item.id })}>
-                        <CoffeeImage src={item.imageUrl} alt={item.name} className="h-16 w-16 rounded-xl object-cover sm:h-20 sm:w-20" />
-                      </button>
-                      <button type="button" className="min-w-0 flex-1 text-left" onClick={() => go("item", { item: item.id })}>
-                        <span className="block truncate font-semibold">{item.name}</span>
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--text-muted)]">{item.description}</span>
-                        <span className="mt-1 block text-sm font-semibold text-[var(--gold-bright)]">{formatMoney(item.price)}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => go("item", { item: item.id })}
-                        className="shrink-0 rounded-full bg-[var(--gold)] px-3 py-2 text-xs font-bold text-[#fffaf3]"
-                      >
-                        ADD
-                      </button>
-                    </article>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-
       {view === "item" && (
-        <section className="page-shell w-full max-w-5xl">
+        <section className="animate-fade-in">
           {!detailItem || !detailParsed ? (
-            <div className="menu-card mx-auto max-w-md p-6 text-center">
-              <h1 className="font-display text-3xl">Item unavailable</h1>
+            <div className="menu-card mx-auto max-w-md p-8 text-center">
+              <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg-soft)] text-[var(--gold-bright)]">
+                <UtensilsCrossed className="h-7 w-7" aria-hidden />
+              </span>
+              <h1 className="menu-title mt-4 text-3xl">Item unavailable</h1>
               <p className="mt-2 text-sm text-[var(--text-muted)]">This product is not on the menu right now.</p>
-              <button type="button" className="menu-btn mt-4" onClick={() => go("menu")}>
+              <button type="button" className="menu-btn mt-5" onClick={() => go("menu")}>
                 Back to Menu
               </button>
             </div>
           ) : (
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-start lg:gap-8">
-              <div className="relative overflow-hidden rounded-[1.5rem]">
-                <CoffeeImage src={detailItem.imageUrl || COFFEE.latte} alt={detailItem.name} className="aspect-[4/3] h-auto max-h-[28rem] w-full object-cover sm:aspect-square lg:max-h-none" priority />
+              <div className="relative lg:sticky lg:top-28">
                 <button
                   type="button"
                   onClick={() => go("menu")}
-                  className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-2 text-sm font-medium"
+                  className="mb-3 inline-flex min-h-9 items-center gap-1 text-sm font-medium text-[var(--gold-bright)] lg:hidden"
                 >
-                  Back
+                  <ChevronLeft className="h-4 w-4" aria-hidden /> Menu
                 </button>
+                <div className="menu-media relative overflow-hidden rounded-[1.75rem] shadow-[var(--shadow)]">
+                  <CoffeeImage
+                    src={detailItem.imageUrl || COFFEE.latte}
+                    alt={detailItem.name}
+                    className="aspect-[4/3] h-auto max-h-[30rem] w-full object-cover"
+                    priority
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
+                  {itemBadge(detailItem) && (
+                    <span className="menu-badge absolute left-3 top-3">{itemBadge(detailItem)}</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => go("menu")}
+                    className="absolute right-3 top-3 hidden min-h-10 items-center gap-1 rounded-full bg-white/90 px-3.5 text-sm font-semibold text-[var(--text)] backdrop-blur lg:inline-flex"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden /> Menu
+                  </button>
+                </div>
               </div>
+
               <div className="min-w-0">
-                <h1 className="font-display text-3xl sm:text-4xl">{detailItem.name}</h1>
-                <p className="mt-2 text-sm text-[var(--text-muted)]">{detailItem.description}</p>
-                <p className="mt-3 text-2xl font-semibold text-[var(--gold-bright)]">{formatMoney(detailQuote?.unitPrice ?? detailItem.price)}</p>
+                <p className="menu-eyebrow">{itemCategoryNames.get(detailItem.id) ?? "From the kitchen"}</p>
+                <h1 className="menu-title mt-1.5 text-3xl sm:text-4xl">{detailItem.name}</h1>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">{detailItem.description}</p>
+                <p className="mt-4 text-2xl font-bold text-[var(--gold-bright)]">
+                  {formatMoney(detailQuote?.unitPrice ?? detailItem.price)}
+                </p>
 
-                <fieldset className="mt-5">
-                  <legend className="text-sm font-semibold">Size</legend>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {detailParsed.variants.map((variant) => (
-                      <button
-                        key={variant.name}
-                        type="button"
-                        aria-pressed={detailVariant === variant.name}
-                        onClick={() => setDetailVariant(variant.name)}
-                        className={`min-h-11 rounded-full border px-4 text-sm ${
-                          detailVariant === variant.name
-                            ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
-                            : "border-[var(--border)] bg-white"
-                        }`}
-                      >
-                        {variant.name}
-                        {variant.priceAdj > 0 ? ` · +${formatMoney(variant.priceAdj)}` : ""}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
+                {detailParsed.variants.length > 0 && (
+                  <fieldset className="mt-6">
+                    <legend className="text-sm font-semibold">Choose a size</legend>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {detailParsed.variants.map((variant) => (
+                        <button
+                          key={variant.name}
+                          type="button"
+                          aria-pressed={detailVariant === variant.name}
+                          onClick={() => setDetailVariant(variant.name)}
+                          className={`min-h-11 rounded-full border px-4 text-sm font-medium transition-colors ${
+                            detailVariant === variant.name
+                              ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
+                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                          }`}
+                        >
+                          {variant.name}
+                          {variant.priceAdj > 0 ? ` · +${formatMoney(variant.priceAdj)}` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
 
-                <fieldset className="mt-5">
-                  <legend className="text-sm font-semibold">Add-ons</legend>
-                  <div className="mt-2 grid gap-2">
-                    {detailParsed.addOns.map((addOn) => (
-                      <label key={addOn.name} className="flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-white px-3">
-                        <span className="flex items-center gap-3 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={detailAddOns.includes(addOn.name)}
-                            onChange={(event) =>
-                              setDetailAddOns((current) =>
-                                event.target.checked
-                                  ? [...current, addOn.name]
-                                  : current.filter((name) => name !== addOn.name)
-                              )
-                            }
-                          />
-                          {addOn.name}
-                        </span>
-                        <span className="text-sm font-medium">+{formatMoney(addOn.price)}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
+                {detailParsed.addOns.length > 0 && (
+                  <fieldset className="mt-6">
+                    <legend className="text-sm font-semibold">Add-ons</legend>
+                    <div className="mt-2 grid gap-2">
+                      {detailParsed.addOns.map((addOn) => (
+                        <label
+                          key={addOn.name}
+                          className={`flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3 transition-colors ${
+                            detailAddOns.includes(addOn.name)
+                              ? "border-[var(--gold)] bg-[var(--gold-soft)]"
+                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                          }`}
+                        >
+                          <span className="flex items-center gap-3 text-sm font-medium">
+                            <input
+                              type="checkbox"
+                              checked={detailAddOns.includes(addOn.name)}
+                              onChange={(event) =>
+                                setDetailAddOns((current) =>
+                                  event.target.checked
+                                    ? [...current, addOn.name]
+                                    : current.filter((name) => name !== addOn.name)
+                                )
+                              }
+                              className="h-4 w-4 accent-[var(--gold)]"
+                            />
+                            {addOn.name}
+                          </span>
+                          <span className="text-sm font-semibold text-[var(--gold-bright)]">
+                            +{formatMoney(addOn.price)}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
 
-                <label className="mt-5 block text-sm font-semibold">
-                  Special Instructions
+                <label className="mt-6 block text-sm font-semibold">
+                  Special instructions
+                  <span className="ml-1 font-normal text-[var(--text-dim)]">(optional)</span>
                   <textarea
                     value={detailInstructions}
                     onChange={(event) => setDetailInstructions(event.target.value)}
                     maxLength={240}
                     rows={3}
-                    placeholder="e.g. Less sugar, extra ice..."
+                    placeholder="e.g. Less sugar, extra ice…"
                     className="menu-input mt-2 font-normal"
                   />
                 </label>
 
-                <div className="mt-5 flex items-center justify-center gap-4">
-                  <button type="button" aria-label="Decrease quantity" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-white" onClick={() => setDetailQty((qty) => Math.max(1, qty - 1))}>
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <span className="w-8 text-center text-lg font-semibold" aria-live="polite">{detailQty}</span>
-                  <button type="button" aria-label="Increase quantity" className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--gold)] text-[#fffaf3]" onClick={() => setDetailQty((qty) => Math.min(99, qty + 1))}>
-                    <Plus className="h-4 w-4" />
-                  </button>
+                <div className="mt-6 flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] p-2.5">
+                  <span className="pl-1 text-sm font-medium">Quantity</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Decrease quantity"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                      onClick={() => setDetailQty((qty) => Math.max(1, qty - 1))}
+                    >
+                      <Minus className="h-4 w-4" aria-hidden />
+                    </button>
+                    <span className="w-8 text-center text-lg font-semibold tabular-nums" aria-live="polite">
+                      {detailQty}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Increase quantity"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--gold)] text-[#fffaf3] transition-colors hover:bg-[var(--gold-bright)]"
+                      onClick={() => setDetailQty((qty) => Math.min(99, qty + 1))}
+                    >
+                      <Plus className="h-4 w-4" aria-hidden />
+                    </button>
+                  </div>
                 </div>
+
                 {detailError && <p className="mt-3 text-sm text-[var(--danger)]">{detailError}</p>}
                 <button type="button" className="menu-btn mt-5" disabled={!detailQuote} onClick={addCurrentItem}>
                   Add to Cart{detailQuote ? ` · ${formatMoney(detailQuote.subtotal)}` : ""}
@@ -930,50 +1449,105 @@ export function CustomerMenu({
       )}
 
       {view === "cart" && (
-        <section className="page-shell w-full max-w-4xl">
-          <button type="button" onClick={() => go("menu")} className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-[var(--gold-bright)]">
-            <ChevronLeft className="h-4 w-4" /> Menu
+        <section className="animate-fade-in">
+          <button
+            type="button"
+            onClick={() => go("menu")}
+            className="mb-2 inline-flex min-h-9 items-center gap-1 text-sm font-medium text-[var(--gold-bright)]"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden /> Menu
           </button>
-          <h1 className="font-display text-4xl">Your Cart</h1>
+          <p className="menu-eyebrow">Your selection</p>
+          <h1 className="menu-title mt-1 text-3xl sm:text-4xl">Your cart</h1>
+          <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+            {cartCount > 0
+              ? `${cartCount} ${cartCount === 1 ? "item" : "items"} ready for the kitchen.`
+              : "Nothing here yet."}
+          </p>
+
           {cart.length === 0 ? (
-            <div className="menu-card mt-4 p-6 text-center">
-              <p className="text-sm text-[var(--text-muted)]">Your cart is empty.</p>
-              <button type="button" className="menu-btn mt-4" onClick={() => go("menu")}>
-                Back to Menu
+            <div className="menu-card mt-5 px-5 py-12 text-center">
+              <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg-soft)] text-[var(--gold-bright)]">
+                <ShoppingBag className="h-7 w-7" aria-hidden />
+              </span>
+              <h2 className="menu-title mt-4 text-2xl">Your cart is empty</h2>
+              <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--text-muted)]">
+                Browse the menu and add a dish to get started.
+              </p>
+              <button type="button" className="menu-btn mt-5" onClick={() => go("menu")}>
+                Explore the menu <ArrowRight className="h-4 w-4" aria-hidden />
               </button>
             </div>
           ) : (
-            <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] lg:items-start">
+            <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,21rem)] lg:items-start">
               <ul className="grid min-w-0 gap-3">
                 {cart.map((line) => (
-                  <li key={line.key} className="menu-card flex gap-3 p-3">
-                    <CoffeeImage src={line.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
-                    <div className="min-w-0 flex-1">
+                  <li key={line.key} className="menu-card flex gap-3 p-3 sm:p-4">
+                    <CoffeeImage
+                      src={line.imageUrl}
+                      alt=""
+                      className="h-20 w-20 shrink-0 rounded-2xl object-cover sm:h-24 sm:w-24"
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col">
                       <div className="flex items-start justify-between gap-3">
-                        <p className="font-semibold leading-snug">{cartTitle(line.name)}</p>
-                        <p className="shrink-0 text-sm font-semibold tabular-nums">{formatMoney(line.unitPrice * line.quantity)}</p>
+                        <div className="min-w-0">
+                          <p className="font-display text-lg leading-snug">{cartTitle(line.name)}</p>
+                          {cartOptions(line) && (
+                            <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">{cartOptions(line)}</p>
+                          )}
+                        </div>
+                        <p className="shrink-0 text-sm font-bold tabular-nums text-[var(--gold-bright)]">
+                          {formatMoney(line.unitPrice * line.quantity)}
+                        </p>
                       </div>
-                      {cartOptions(line) && <p className="mt-0.5 text-xs text-[var(--text-muted)]">{cartOptions(line)}</p>}
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <button type="button" aria-label={`Decrease ${line.name}`} className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)]" onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity - 1))}>
-                          <Minus className="h-4 w-4" />
+                      <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${line.name}`}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                          onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity - 1))}
+                        >
+                          <Minus className="h-4 w-4" aria-hidden />
                         </button>
-                        <span className="w-6 text-center text-sm font-semibold" aria-live="polite">{line.quantity}</span>
-                        <button type="button" aria-label={`Increase ${line.name}`} className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)]" onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity + 1))}>
-                          <Plus className="h-4 w-4" />
+                        <span className="w-6 text-center text-sm font-semibold tabular-nums" aria-live="polite">
+                          {line.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${line.name}`}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                          onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity + 1))}
+                        >
+                          <Plus className="h-4 w-4" aria-hidden />
                         </button>
-                        <button type="button" aria-label={`Remove ${line.name}`} className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--danger)]" onClick={() => saveCart((current) => changeLineQty(current, line.key, 0))}>
-                          <Trash2 className="h-4 w-4" />
+                        <button
+                          type="button"
+                          aria-label={`Remove ${line.name}`}
+                          className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--danger)] transition-colors hover:bg-red-50"
+                          onClick={() => saveCart((current) => changeLineQty(current, line.key, 0))}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
                         </button>
                       </div>
                     </div>
                   </li>
                 ))}
               </ul>
-              <aside className="menu-card h-fit p-4 lg:sticky lg:top-24">
-                <TotalRows quote={quote} />
-                <button type="button" className="menu-btn mt-4" onClick={() => go("checkout")}>
-                  Proceed to Checkout <ArrowRight className="h-4 w-4" />
+              <aside className="menu-card h-fit p-5 lg:sticky lg:top-28">
+                <p className="menu-eyebrow">Order summary</p>
+                <h2 className="menu-title mt-1 text-2xl">Almost there</h2>
+                <div className="mt-4">
+                  <TotalRows quote={quote} />
+                </div>
+                <button type="button" className="menu-btn mt-5" onClick={() => go("checkout")}>
+                  Proceed to Checkout <ArrowRight className="h-4 w-4" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => go("menu")}
+                  className="mt-2 w-full text-center text-xs font-semibold text-[var(--gold-bright)] hover:underline"
+                >
+                  Add more items
                 </button>
               </aside>
             </div>
@@ -982,100 +1556,303 @@ export function CustomerMenu({
       )}
 
       {view === "checkout" && (
-        <section className="page-shell w-full max-w-4xl">
-          <button type="button" onClick={() => go("cart")} className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-[var(--gold-bright)]">
-            <ChevronLeft className="h-4 w-4" /> Cart
+        <section className="animate-fade-in">
+          <button
+            type="button"
+            onClick={() => go("cart")}
+            className="mb-2 inline-flex min-h-9 items-center gap-1 text-sm font-medium text-[var(--gold-bright)]"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden /> Cart
           </button>
-          <h1 className="font-display text-4xl">{isEditMode ? "Update order" : "Customer Details"}</h1>
-          <p className="text-sm text-[var(--text-muted)]">Optional</p>
+          <p className="menu-eyebrow">Final step</p>
+          <h1 className="menu-title mt-1 text-3xl sm:text-4xl">{isEditMode ? "Update your order" : "Checkout"}</h1>
+          <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+            Contact details are optional. Payment is taken at the café.
+          </p>
+
           {cart.length === 0 ? (
-            <div className="menu-card mt-4 p-6 text-center">
-              <p className="text-sm text-[var(--text-muted)]">Add something from the menu before checkout.</p>
-              <button type="button" className="menu-btn mt-4" onClick={() => go("menu")}>
+            <div className="menu-card mt-5 px-5 py-12 text-center">
+              <h2 className="menu-title text-2xl">Nothing to check out</h2>
+              <p className="mt-2 text-sm text-[var(--text-muted)]">Add something from the menu first.</p>
+              <button type="button" className="menu-btn mt-5" onClick={() => go("menu")}>
                 Back to Menu
               </button>
             </div>
           ) : (
             <form
-              className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] lg:items-start"
+              className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,23rem)] lg:items-start"
               onSubmit={(event) => {
                 event.preventDefault();
                 void placeOrder();
               }}
             >
               <div className="grid min-w-0 gap-4">
-                <label className="text-sm font-medium">
-                  Full name <span className="font-normal text-[var(--text-dim)]">(optional)</span>
-                  <input value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={100} autoComplete="name" placeholder="Your name" className="menu-input mt-1" />
-                </label>
-                <label className="text-sm font-medium">
-                  Phone number <span className="font-normal text-[var(--text-dim)]">(optional)</span>
-                  <input value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={30} autoComplete="tel" inputMode="tel" placeholder="Your phone" className="menu-input mt-1" />
-                </label>
-                <fieldset>
-                  <legend className="text-sm font-medium">Order type</legend>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    {([
-                      ["DINE_IN", "Dine-in"],
-                      ["TAKE_AWAY", "Takeaway"],
-                    ] as const).map(([value, label]) => (
-                      <label key={value} className={`flex min-h-12 items-center justify-center gap-2 rounded-full border text-sm font-medium ${orderType === value ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]" : "border-[var(--border)] bg-white"}`}>
-                        <input type="radio" name="orderType" value={value} checked={orderType === value} onChange={() => setOrderType(value)} className="sr-only" />
+                <div className="menu-card p-4 sm:p-5">
+                  <h2 className="menu-title text-xl">Your details</h2>
+                  <div className="mt-3 grid gap-3">
+                    <label className="text-sm font-medium">
+                      Full name <span className="font-normal text-[var(--text-dim)]">(optional)</span>
+                      <input
+                        value={customerName}
+                        onChange={(event) => setCustomerName(event.target.value)}
+                        maxLength={100}
+                        autoComplete="name"
+                        placeholder="Your name"
+                        className="menu-input mt-1.5"
+                      />
+                    </label>
+                    <label className="text-sm font-medium">
+                      Phone number <span className="font-normal text-[var(--text-dim)]">(optional)</span>
+                      <input
+                        value={customerPhone}
+                        onChange={(event) => setCustomerPhone(event.target.value)}
+                        maxLength={30}
+                        autoComplete="tel"
+                        inputMode="tel"
+                        placeholder="Your phone"
+                        className="menu-input mt-1.5"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="menu-card p-4 sm:p-5">
+                  <h2 className="menu-title text-xl">How are you dining?</h2>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ["DINE_IN", "Dine-in"],
+                        ["TAKE_AWAY", "Takeaway"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <label
+                        key={value}
+                        className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border text-sm font-medium transition-colors ${
+                          orderType === value
+                            ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
+                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="orderType"
+                          value={value}
+                          checked={orderType === value}
+                          onChange={() => setOrderType(value)}
+                          className="sr-only"
+                        />
                         {value === "TAKE_AWAY" && <Heart className="h-4 w-4" aria-hidden />}
                         {label}
                       </label>
                     ))}
                   </div>
-                </fieldset>
-                {orderType === "DINE_IN" ? (
-                  <label className="text-sm font-medium">
-                    Table
-                    <select className="menu-input mt-1" value={String(tableNumber)} aria-label="Table" onChange={() => undefined}>
-                      <option value={String(tableNumber)}>Table {padTable(tableNumber)}</option>
-                    </select>
-                  </label>
-                ) : (
-                  <p className="text-sm text-[var(--text-muted)]">Takeaway from the table {padTable(tableNumber)} menu. The café still receives the table so they can find the order.</p>
-                )}
-                <fieldset>
-                  <legend className="text-sm font-medium">Payment method</legend>
-                  <div className="mt-2 grid gap-2">
+                  {orderType === "DINE_IN" ? (
+                    <div className="mt-3">
+                      <label className="text-sm font-medium">
+                        Table
+                        <select
+                          className="menu-input mt-1.5"
+                          value={String(tableNumber)}
+                          aria-label="Table"
+                          onChange={() => undefined}
+                        >
+                          <option value={String(tableNumber)}>Table {padTable(tableNumber)}</option>
+                        </select>
+                      </label>
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
+                      Takeaway from the table {padTable(tableNumber)} menu. The café still receives the table so they
+                      can find your order.
+                    </p>
+                  )}
+                </div>
+
+                <div className="menu-card p-4 sm:p-5">
+                  <h2 className="menu-title text-xl">Payment method</h2>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
                     {PAYMENT_METHODS.map((method) => (
-                      <label key={method.id} className="flex min-h-12 items-center gap-3 rounded-2xl border border-[var(--border)] bg-white px-3 text-sm">
+                      <label
+                        key={method.id}
+                        className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-3 text-sm font-medium transition-colors ${
+                          paymentMethod === method.id
+                            ? "border-[var(--gold)] bg-[var(--gold-soft)]"
+                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                        }`}
+                      >
                         <input
                           type="radio"
                           name="paymentMethod"
                           value={method.id}
                           checked={paymentMethod === method.id}
                           onChange={() => setPaymentMethod(method.id)}
+                          className="h-4 w-4 accent-[var(--gold)]"
                         />
                         {method.label}
                       </label>
                     ))}
                   </div>
-                  <p className="mt-2 text-xs text-[var(--text-muted)]">This choice is sent with the order. Payment is taken at the café and is not charged in the app.</p>
-                </fieldset>
+                  <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                    This choice is sent with the order. Payment is taken at the café and is not charged in the app.
+                  </p>
+                </div>
+
+                {!isEditMode && (
+                  <div className="menu-card p-4 sm:p-5">
+                    <h2 className="menu-title flex items-center gap-2 text-xl">
+                      <Gift className="h-5 w-5 text-[var(--gold)]" aria-hidden /> 4AM Rewards
+                    </h2>
+                    {rewardsChecking ? (
+                      <p className="mt-3 flex items-center gap-2 text-sm text-[var(--text-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking your rewards…
+                      </p>
+                    ) : checkoutRewards?.found ? (
+                      <div className="mt-3 grid gap-2">
+                        <p className="text-sm text-[var(--text-muted)]">
+                          You have{" "}
+                          <span className="font-semibold text-[var(--text)]">
+                            {rewardPoints.toLocaleString()} points
+                          </span>
+                          .
+                          {rewardChoices.length === 0
+                            ? " No rewards you can use on this order right now."
+                            : " Apply one to this order:"}
+                        </p>
+                        {rewardChoices.map(({ reward, check }) => {
+                          const selected = selectedRewardId === reward.id;
+                          return (
+                            <button
+                              key={reward.id}
+                              type="button"
+                              ref={(el) => {
+                                rewardCardRefs.current.set(reward.id, el);
+                              }}
+                              aria-pressed={selected}
+                              aria-disabled={!check.eligible}
+                              onClick={() => {
+                                if (check.eligible) {
+                                  setSelectedRewardId(reward.id);
+                                  return;
+                                }
+                                // Ineligible cards stay clickable but visibly react so the
+                                // reason under the card reads as the explanation, not a dead control.
+                                rewardCardRefs.current
+                                  .get(reward.id)
+                                  ?.animate(
+                                    [
+                                      { transform: "translateX(0)" },
+                                      { transform: "translateX(-4px)" },
+                                      { transform: "translateX(4px)" },
+                                      { transform: "translateX(0)" },
+                                    ],
+                                    { duration: 280, easing: "ease-in-out" }
+                                  );
+                              }}
+                              className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border px-3 text-left text-sm transition-colors ${
+                                selected
+                                  ? "border-[var(--gold)] bg-[var(--gold-soft)]"
+                                  : check.eligible
+                                    ? "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                                    : "border-[var(--border)] bg-white opacity-60"
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium">{reward.name}</span>
+                                <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                                  {reward.pointsCost.toLocaleString()} points · {describeRewardValue(reward)}
+                                  {check.eligible
+                                    ? ` · saves ${formatMoney(check.discount)}`
+                                    : ` · ${check.reason ?? "Not applicable to this order"}`}
+                                </span>
+                              </span>
+                              {selected ? (
+                                <Check className="h-4 w-4 shrink-0 text-[var(--gold-bright)]" aria-hidden />
+                              ) : (
+                                <span
+                                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    check.eligible
+                                      ? "border-[var(--gold)] text-[var(--gold-bright)]"
+                                      : "border-[var(--border)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {check.eligible ? "Eligible" : "Locked"}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                        {selectedRewardChoice && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRewardId(null)}
+                            className="justify-self-start text-xs font-semibold text-[var(--gold-bright)] hover:underline"
+                          >
+                            Remove reward
+                          </button>
+                        )}
+                      </div>
+                    ) : customerPhone.trim().length >= 6 ? (
+                      <p className="mt-3 text-sm text-[var(--text-muted)]">
+                        This number isn&apos;t on 4AM Rewards yet.{" "}
+                        <Link href={paths.rewardsJoin()} className="font-semibold text-[var(--gold-bright)] hover:underline">
+                          Create an account
+                        </Link>{" "}
+                        to earn points on this order.
+                      </p>
+                    ) : (
+                      <p className="mt-3 text-sm text-[var(--text-muted)]">
+                        Add your phone number above to check your points and apply rewards.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-              <aside className="menu-card h-fit p-4 lg:sticky lg:top-24">
-                <h2 className="font-display text-2xl">Order summary</h2>
+
+              <aside className="menu-card h-fit p-5 lg:sticky lg:top-28">
+                <h2 className="menu-title text-2xl">Order summary</h2>
                 <ul className="mt-3 grid gap-2 text-sm">
                   {cart.map((line) => (
                     <li key={line.key} className="flex justify-between gap-3">
-                      <span className="min-w-0">{line.quantity}× {line.name}</span>
-                      <span className="shrink-0">{formatMoney(line.unitPrice * line.quantity)}</span>
+                      <span className="min-w-0">
+                        <span className="font-medium text-[var(--gold-bright)]">{line.quantity}×</span>{" "}
+                        {cartTitle(line.name)}
+                      </span>
+                      <span className="shrink-0 tabular-nums">{formatMoney(line.unitPrice * line.quantity)}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="mt-3">
-                  <TotalRows quote={quote} />
+                <div className="mt-4 border-t border-[var(--border)] pt-4">
+                  <TotalRows
+                    quote={checkoutQuote}
+                    originalLabel="Original amount"
+                    discountLabel={
+                      selectedRewardChoice
+                        ? `Rewards discount · ${describeRewardValue(selectedRewardChoice.reward)}`
+                        : "Rewards discount"
+                    }
+                    totalLabel="Final payable amount"
+                  />
                 </div>
                 {error && (
-                  <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-[var(--danger)]">
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-[var(--danger)]"
+                  >
                     {error}
                   </p>
                 )}
-                <button type="submit" className="menu-btn mt-4" disabled={submitting || !cart.length || !paymentMethod || !cartReady}>
-                  {submitting ? (isEditMode ? "Updating order…" : "Placing order…") : `${isEditMode ? "Update order" : "Place Order"} · ${formatMoney(quote.total)}`}
+                <button
+                  type="submit"
+                  className="menu-btn mt-4"
+                  disabled={submitting || !cart.length || !paymentMethod || !cartReady}
+                >
+                  {submitting
+                    ? isEditMode
+                      ? "Updating order…"
+                      : "Placing order…"
+                    : `${isEditMode ? "Update order" : "Place Order"} · ${formatMoney(
+                        isEditMode ? quote.total : checkoutQuote.total
+                      )}`}
                 </button>
               </aside>
             </form>
@@ -1084,15 +1861,22 @@ export function CustomerMenu({
       )}
 
       {cartCount > 0 && (view === "home" || view === "menu") && (
-        <div className="sticky bottom-3 z-20 mx-auto mt-4 w-full max-w-md px-1 sm:max-w-lg">
+        <div className="sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 mx-auto mt-5 w-full max-w-md px-1 sm:max-w-lg lg:bottom-4">
           <button type="button" onClick={() => go("cart")} className="menu-btn shadow-lg">
-            {cartCount} {cartCount === 1 ? "item" : "items"} · {formatMoney(quote.total)} · View Cart
+            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-white/20 px-1.5 text-xs font-bold">
+              {cartCount}
+            </span>
+            {formatMoney(quote.total)} · View Cart
+            <ArrowRight className="h-4 w-4" aria-hidden />
           </button>
         </div>
       )}
 
       {toast && (
-        <div role="status" className="fixed bottom-4 left-1/2 z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full bg-[var(--text)] px-4 py-2 text-sm text-[#fffaf3] shadow-lg">
+        <div
+          role="status"
+          className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full bg-[var(--text)] px-4 py-2.5 text-sm font-medium text-[#fffaf3] shadow-lg lg:bottom-6"
+        >
           {toast}
         </div>
       )}
@@ -1100,20 +1884,36 @@ export function CustomerMenu({
   );
 }
 
-function TotalRows({ quote }: { quote: { subtotal: number; tax: number; total: number; taxRate: number } }) {
+function TotalRows({
+  quote,
+  originalLabel = "Subtotal",
+  discountLabel = "Rewards discount",
+  totalLabel = "Total",
+}: {
+  quote: { subtotal: number; tax: number; total: number; taxRate: number; discount?: number };
+  originalLabel?: string;
+  discountLabel?: string;
+  totalLabel?: string;
+}) {
   return (
     <dl className="grid gap-2 text-sm">
       <div className="flex justify-between gap-3">
-        <dt className="text-[var(--text-muted)]">Subtotal</dt>
-        <dd>{formatMoney(quote.subtotal)}</dd>
+        <dt className="text-[var(--text-muted)]">{originalLabel}</dt>
+        <dd className="font-medium tabular-nums">{formatMoney(quote.subtotal)}</dd>
       </div>
+      {quote.discount ? (
+        <div className="flex justify-between gap-3 text-[var(--gold-bright)]">
+          <dt className="font-semibold">{discountLabel}</dt>
+          <dd className="font-semibold tabular-nums">−{formatMoney(quote.discount)}</dd>
+        </div>
+      ) : null}
       <div className="flex justify-between gap-3">
         <dt className="text-[var(--text-muted)]">Tax ({Math.round(quote.taxRate * 100)}%)</dt>
-        <dd>{formatMoney(quote.tax)}</dd>
+        <dd className="tabular-nums">{formatMoney(quote.tax)}</dd>
       </div>
       <div className="flex justify-between gap-3 border-t border-[var(--border)] pt-2 text-base font-semibold">
-        <dt>Total</dt>
-        <dd>{formatMoney(quote.total)}</dd>
+        <dt>{totalLabel}</dt>
+        <dd className="tabular-nums">{formatMoney(quote.total)}</dd>
       </div>
     </dl>
   );

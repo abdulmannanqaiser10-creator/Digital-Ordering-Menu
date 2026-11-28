@@ -37,5 +37,5 @@ This starts the full app at http://localhost:3000 (customer menu, admin UI, and 
 ## Brand
 
 - Restaurant: **4AM** (slug `4am`)
-- Theme: black background, gold accents, Playfair + DM Sans
+- Theme: warm cream background, espresso and gold accents, Playfair + Inter
 - Currency: Rs.

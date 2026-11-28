@@ -121,7 +121,9 @@ export default async function TableMenuPage({ params }: Props) {
           openingHours: parseJsonObject(restaurant.openingHours),
           socialLinks: parseJsonObject(restaurant.socialLinks),
         }}
-        categories={restaurant.categories.map((c: MenuCategory & { items: MenuItem[] }) => ({
+        categories={restaurant.categories
+          .filter((c: MenuCategory & { items: MenuItem[] }) => c.items.length > 0)
+          .map((c: MenuCategory & { items: MenuItem[] }) => ({
           id: c.id,
           name: c.name,
           items: c.items.map((i: MenuItem) => ({

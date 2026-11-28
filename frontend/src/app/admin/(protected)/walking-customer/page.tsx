@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { WalkingCustomer } from "@/components/WalkingCustomer";
 
 export const metadata: Metadata = {
-  title: "Walking Customer",
+  title: "Walk-in Customer",
 };
 
 export default function WalkingCustomerPage() {

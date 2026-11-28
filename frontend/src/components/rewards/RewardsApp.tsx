@@ -8,32 +8,30 @@ import {
   ArrowLeft,
   ArrowRight,
   Coins,
-  CupSoda,
   Gift,
   History,
   Home,
-  Percent,
-  UtensilsCrossed,
+  RefreshCw,
+  ShoppingCart,
 } from "lucide-react";
-import { CoffeeImage } from "@/components/customer/CoffeeImage";
 import { CustomerFrame } from "@/components/customer/CustomerFrame";
 import { orderFlowPaths } from "@/lib/order-pricing";
 import {
   COUNTRY_CODES,
-  REWARD_CATALOG,
   countryCodeFromPhone,
+  describeRewardValue,
   formatRewardPhone,
   sortTransactions,
-  type RewardCategory,
   type RewardTx,
 } from "@/lib/rewards";
 import {
   clearRewardSession,
   loadRewardAccount,
+  loadRewardCatalog,
   readPendingOrders,
   readRewardSession,
-  redeemRewardAccount,
   saveRewardAccount,
+  type RewardCatalogSnapshot,
   type RewardSnapshot,
 } from "@/lib/rewards-client";
 
@@ -79,19 +77,42 @@ export function RewardsApp({
   const [formError, setFormError] = useState<string | null>(null);
   const [formStatus, setFormStatus] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [filter, setFilter] = useState<RewardCategory>("All");
-  const [redeeming, setRedeeming] = useState<string | null>(null);
-  const [redeemError, setRedeemError] = useState<string | null>(null);
-  const [redeemedName, setRedeemedName] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<RewardCatalogSnapshot | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
   const submitLock = useRef(false);
-  const redeemLock = useRef(false);
+
+  const welcomeBonus = catalog?.program?.enabled ? catalog.program.welcomeBonusPoints : 0;
+  const pointsPerOrder = catalog?.program?.enabled ? catalog.program.pointsPerOrder : 0;
+  const programPaused = Boolean(catalog?.program && !catalog.program.enabled);
 
   useEffect(() => {
     setSessionPhone(readRewardSession(slug));
     setCartCount(readCartCount(slug, tableNumber));
     setReady(true);
   }, [slug, tableNumber]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCatalog() {
+      setCatalogLoading(true);
+      setCatalogError(null);
+      try {
+        const next = await loadRewardCatalog(slug);
+        if (cancelled) return;
+        setCatalog(next);
+      } catch (caught) {
+        if (!cancelled) setCatalogError(caught instanceof Error ? caught.message : "Could not load rewards.");
+      } finally {
+        if (!cancelled) setCatalogLoading(false);
+      }
+    }
+    void loadCatalog();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
 
   useEffect(() => {
     if (!ready) return;
@@ -140,10 +161,19 @@ export function RewardsApp({
     };
   }, [orderId, ready, sessionPhone, slug, tableNumber, view]);
 
-  const rewards = useMemo(() => {
-    if (filter === "All") return [...REWARD_CATALOG];
-    return REWARD_CATALOG.filter((reward) => reward.category === filter);
-  }, [filter]);
+  const rewards = useMemo(() => catalog?.rewards ?? [], [catalog]);
+
+  async function reloadCatalog() {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      setCatalog(await loadRewardCatalog(slug));
+    } catch (caught) {
+      setCatalogError(caught instanceof Error ? caught.message : "Could not load rewards.");
+    } finally {
+      setCatalogLoading(false);
+    }
+  }
 
   async function createAccount(event: React.FormEvent) {
     event.preventDefault();
@@ -174,30 +204,6 @@ export function RewardsApp({
     }
   }
 
-  async function redeem(rewardKey: string, rewardName: string) {
-    if (!snapshot || redeemLock.current) return;
-    redeemLock.current = true;
-    setRedeeming(rewardKey);
-    setRedeemError(null);
-    setRedeemedName(null);
-    try {
-      const next = await redeemRewardAccount({
-        restaurantSlug: slug,
-        phone: snapshot.phone,
-        rewardKey,
-        idempotencyKey: crypto.randomUUID(),
-        tableNumber,
-      });
-      setSnapshot(next);
-      setRedeemedName(rewardName);
-    } catch (caught) {
-      setRedeemError(caught instanceof Error ? caught.message : "Could not redeem that reward.");
-    } finally {
-      redeemLock.current = false;
-      setRedeeming(null);
-    }
-  }
-
   const history = sortTransactions(snapshot?.transactions ?? []);
   const balance = snapshot?.balance ?? 0;
 
@@ -225,8 +231,14 @@ export function RewardsApp({
             <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[var(--gold)]">4AM Rewards</p>
             <h1 className="font-display mt-2 text-4xl leading-tight sm:text-5xl">Join 4AM Rewards</h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">
-              Collect points on your orders and unlock drinks, desserts, and discounts. Your contact number is your rewards account — enter it anytime to restore your points.
+              Collect points on your orders and unlock drinks, desserts, and discounts. Your contact number is your
+              rewards account — enter it anytime to restore your points.
             </p>
+            {welcomeBonus > 0 && (
+              <p className="mt-3 rounded-2xl border border-[var(--gold)] bg-[#fdf6ec] px-4 py-3 text-sm font-semibold text-[var(--gold-bright)]">
+                Enjoyed your order? Get {welcomeBonus} bonus points when you create your account.
+              </p>
+            )}
           </div>
           <form className="menu-card mt-6 overflow-hidden p-5 sm:p-6" onSubmit={(event) => void createAccount(event)}>
             <label htmlFor="reward-phone" className="block text-sm font-semibold text-[var(--text)]">
@@ -272,7 +284,7 @@ export function RewardsApp({
               </p>
             )}
             <button type="submit" className="menu-btn mt-5" disabled={submitting}>
-              {submitting ? "Saving account…" : "Create Account"}
+              {submitting ? "Saving account…" : welcomeBonus > 0 ? `Create Account · Get ${welcomeBonus} Points` : "Create Account"}
             </button>
           </form>
         </section>
@@ -304,6 +316,9 @@ export function RewardsApp({
             <div className="min-w-0 flex-1">
               <p className="text-xs uppercase tracking-[0.16em] text-[var(--text-muted)]">Total Points</p>
               <p className="font-display mt-1 text-3xl sm:text-4xl">{loading ? "…" : `${balance} Points`}</p>
+              {pointsPerOrder > 0 && (
+                <p className="mt-1 text-xs text-[var(--text-muted)]">Earn {pointsPerOrder} points on every accepted order</p>
+              )}
             </div>
             <Link
               href={paths.rewardsHistory(orderId ?? undefined)}
@@ -314,53 +329,55 @@ export function RewardsApp({
           </div>
 
           <h2 className="font-display mt-7 text-2xl">Available Rewards</h2>
-          <div className="category-row mt-3" aria-label="Reward categories">
-            {(["All", "Food", "Drinks", "Discount"] as const).map((category) => (
-              <button
-                key={category}
-                type="button"
-                aria-pressed={filter === category}
-                onClick={() => setFilter(category)}
-                className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium ${
-                  filter === category ? "bg-[var(--gold)] text-[#fffaf3]" : "border border-[var(--border)] bg-white text-[var(--text-muted)]"
-                }`}
-              >
-                {category}
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Choose a reward in Customer Details at checkout — your points are deducted and the total updates instantly.
+          </p>
+          {catalogLoading ? (
+            <p className="mt-4 text-sm text-[var(--text-muted)]">Loading available rewards…</p>
+          ) : catalogError ? (
+            <div className="menu-card mt-4 p-5 text-center">
+              <p className="text-sm text-[var(--danger)]">{catalogError}</p>
+              <button type="button" onClick={() => void reloadCatalog()} className="menu-btn-secondary mt-3">
+                <RefreshCw className="h-4 w-4" /> Try again
               </button>
-            ))}
-          </div>
-          {redeemError && (
-            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-              {redeemError}
-            </p>
-          )}
-          {redeemedName && (
-            <p role="status" className="mt-3 text-sm text-[var(--success)]">
-              {redeemedName} redeemed.
-            </p>
-          )}
-          {loading ? (
-            <p className="mt-4 text-sm text-[var(--text-muted)]">Loading your rewards…</p>
+            </div>
+          ) : programPaused ? (
+            <div className="menu-card mt-4 p-6 text-center">
+              <p className="font-display mt-1 text-2xl">The rewards program is paused</p>
+              <p className="mt-2 text-sm text-[var(--text-muted)]">Your points are safe and will be here when it reopens.</p>
+            </div>
+          ) : rewards.length === 0 ? (
+            <div className="menu-card mt-4 p-6 text-center">
+              <Gift className="mx-auto h-8 w-8 text-[var(--gold)]" />
+              <p className="font-display mt-3 text-2xl">No rewards available right now</p>
+              <p className="mt-2 text-sm text-[var(--text-muted)]">New rewards are added by the café from time to time.</p>
+            </div>
           ) : (
-            <ul className="mt-4 grid gap-3">
-              {rewards.map((reward) => (
-                <li key={reward.id} className="menu-card flex items-center gap-3 p-3 sm:p-3.5">
-                  <CoffeeImage src={reward.image} alt="" className="h-16 w-16 shrink-0 rounded-2xl object-cover" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold leading-snug">{reward.name}</p>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{reward.description}</p>
-                    <p className="mt-1 text-sm font-semibold text-[var(--gold-bright)]">{reward.points} Points</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-full border border-[var(--gold)] px-4 py-2 text-sm font-semibold text-[var(--gold-bright)] disabled:opacity-60"
-                    disabled={redeeming !== null}
-                    onClick={() => void redeem(reward.id, reward.name)}
-                  >
-                    {redeeming === reward.id ? "…" : "Redeem"}
-                  </button>
-                </li>
-              ))}
+            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+              {rewards.map((reward) => {
+                const affordable = balance >= reward.pointsCost;
+                return (
+                  <li key={reward.id} className="menu-card flex items-center gap-3 p-3 sm:p-3.5">
+                    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#f3eadf] text-[var(--gold)]">
+                      <Gift className="h-7 w-7" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold leading-snug">{reward.name}</p>
+                      {reward.description && (
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">{reward.description}</p>
+                      )}
+                      <p className="mt-1 text-sm font-semibold text-[var(--gold-bright)]">
+                        {reward.pointsCost.toLocaleString()} Points · {describeRewardValue(reward)}
+                      </p>
+                      {!affordable && (
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          You need {(reward.pointsCost - balance).toLocaleString()} more points
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <button
@@ -389,12 +406,21 @@ export function RewardsApp({
             >
               <ArrowLeft className="h-4 w-4" /> Back to My Rewards
             </Link>
-            <Link
-              href={paths.home}
+            <button
+              type="button"
+              onClick={() => {
+                window.setTimeout(() => {
+                  try {
+                    window.close();
+                  } catch {
+                  }
+                }, 10_000);
+                router.push(paths.home);
+              }}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--gold)] bg-[var(--gold)] px-3.5 text-sm font-semibold text-[#fffaf3]"
             >
               <Home className="h-4 w-4" /> Back to Home
-            </Link>
+            </button>
           </div>
           <h1 className="font-display mt-5 text-4xl">Points History</h1>
           {snapshot?.phone && (
@@ -418,15 +444,7 @@ export function RewardsApp({
               {history.map((tx) => (
                 <li key={tx.id} className="menu-card flex items-start gap-3 p-3.5 sm:items-center sm:p-4">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f3eadf] text-[var(--gold)]">
-                    {tx.type === "EARN" ? (
-                      <Gift className="h-5 w-5" />
-                    ) : tx.rewardKey === "ten-off" ? (
-                      <Percent className="h-5 w-5" />
-                    ) : tx.rewardKey === "free-dessert" ? (
-                      <UtensilsCrossed className="h-5 w-5" />
-                    ) : (
-                      <CupSoda className="h-5 w-5" />
-                    )}
+                    {tx.type === "EARN" ? <Gift className="h-5 w-5" /> : <ShoppingCart className="h-5 w-5" />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-semibold leading-snug sm:truncate">{txTitle(tx)}</span>

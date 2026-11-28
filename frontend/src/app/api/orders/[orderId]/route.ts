@@ -1,8 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@backend/lib/prisma";
 import { isCustomerEditable } from "@/lib/utils";
-import { PricingError, composeSpecialRequest, priceOrderRequest } from "@/lib/order-pricing";
+import { PricingError, composeSpecialRequest, priceOrderRequest, quoteTotalsWithDiscount } from "@/lib/order-pricing";
 import { customerOrderSchema, normalizeCustomerContact } from "@/lib/order-request";
+import {
+  RewardHttpError,
+  applyOrderReward,
+  attachOrderToLoyaltyMember,
+  attachOrderToRewardsCustomer,
+  validateOrderReward,
+} from "@/lib/rewards-server";
 
 type RouteContext = { params: Promise<{ orderId: string }> };
 
@@ -27,6 +34,22 @@ export async function GET(_request: Request, { params }: RouteContext) {
 
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    // Loading an order never earns. Points are credited by the restaurant's
+    // Accept Order action; this only attributes an already-served order to the
+    // member whose phone placed it so their history stays complete.
+    if (order.status === "COMPLETED" && !order.customerId && order.customerPhone) {
+      const linked = await attachOrderToLoyaltyMember({
+        restaurantId: order.restaurantId,
+        orderId: order.id,
+        phone: order.customerPhone,
+      });
+      if (linked) {
+        return NextResponse.json({
+          order: { ...order, customerId: linked },
+        });
+      }
     }
 
     return NextResponse.json({ order });
@@ -59,7 +82,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       return NextResponse.json({ error: contact.error }, { status: 400 });
     }
 
-    const { restaurantSlug, tableNumber, items, specialRequest } = parsed.data;
+    const { restaurantSlug, tableNumber, items, specialRequest, rewardsPhone, rewardId } = parsed.data;
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
@@ -112,7 +135,51 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     const note = composeSpecialRequest(specialRequest, priced.lines);
     const pendingPayment = order.payments.find((payment) => payment.status === "PENDING");
 
-    const updatedOrder = await prisma.$transaction(async (tx) => {
+    // Re-price the reward against the edited cart, exactly as placement does.
+    let rewardContext: Awaited<ReturnType<typeof validateOrderReward>> | null = null;
+    if (rewardId) {
+      const phone = rewardsPhone?.trim() || contact.phone || order.customerPhone;
+      if (!phone) {
+        return NextResponse.json(
+          { error: "Enter the phone number registered with 4AM Rewards to use this reward." },
+          { status: 400 }
+        );
+      }
+      try {
+        rewardContext = await validateOrderReward({
+          restaurantId: order.restaurantId,
+          phone,
+          rewardId,
+          lines: priced.lines.map((line) => ({
+            menuItemId: line.menuItemId,
+            itemName: line.itemName,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            subtotal: line.subtotal,
+          })),
+        });
+      } catch (error) {
+        if (error instanceof RewardHttpError) {
+          return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+        }
+        throw error;
+      }
+    }
+    const quote = rewardContext
+      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount)
+      : { ...priced.quote, discount: 0 };
+
+    const updatedOrder = await prisma.$transaction(
+      async (tx) => {
+      // Edit mode hides the reward picker, so a PATCH without rewardId means
+      // the guest removed the reward: return the spent points instead of
+      // leaving the REDEEM row deducted against a now full-price order.
+      if (order.rewardPoints && !rewardContext) {
+        await tx.rewardTransaction.deleteMany({
+          where: { orderId: order.id, type: "REDEEM" },
+        });
+      }
+
       await tx.orderItem.deleteMany({ where: { orderId: order.id } });
       await tx.orderItem.createMany({
         data: priced.lines.map((line) => ({
@@ -130,7 +197,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         await tx.payment.update({
           where: { id: pendingPayment.id },
           data: {
-            amount: priced.quote.total,
+            amount: quote.total,
             method: contact.paymentMethod,
             status: "PENDING",
           },
@@ -140,7 +207,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
           data: {
             restaurantId: order.restaurantId,
             orderId: order.id,
-            amount: priced.quote.total,
+            amount: quote.total,
             method: contact.paymentMethod,
             status: "PENDING",
             note: "Selected by the customer. Payment is collected at the café.",
@@ -157,11 +224,74 @@ export async function PATCH(request: Request, { params }: RouteContext) {
           customerEmail: contact.email,
           specialRequest: note,
           orderType: contact.orderType,
-          total: priced.quote.total,
+          total: quote.total,
+          discountTotal: quote.discount ?? 0,
+          rewardPoints: rewardContext ? rewardContext.reward.pointsCost : null,
+          rewardName: rewardContext ? rewardContext.reward.name : null,
+          customerId: rewardContext?.customerId ?? order.customerId,
         },
         include: orderInclude,
       });
-    });
+      },
+      // Neon round-trips under serverless cold starts can exceed the 5s default.
+      { timeout: 30000 }
+    );
+
+    if (rewardContext) {
+      try {
+        await applyOrderReward({
+          restaurantId: order.restaurantId,
+          accountId: rewardContext.accountId,
+          reward: rewardContext.reward,
+          catalogSource: rewardContext.catalogSource,
+          orderId: order.id,
+          tableNumber,
+        });
+        if (!rewardContext.customerId) {
+          await attachOrderToRewardsCustomer({
+            restaurantId: order.restaurantId,
+            orderId: order.id,
+            accountId: rewardContext.accountId,
+          });
+        }
+      } catch (error) {
+        // The cart is already re-priced; never leave the discount charged without the points spent.
+        console.error("Apply order reward on edit failed:", error);
+        await prisma
+          .$transaction([
+            prisma.order.update({
+              where: { id: order.id },
+              data: {
+                total: priced.quote.total,
+                discountTotal: 0,
+                rewardPoints: null,
+                rewardName: null,
+              },
+            }),
+            prisma.payment.updateMany({
+              where: { orderId: order.id, status: "PENDING" },
+              data: { amount: priced.quote.total },
+            }),
+          ])
+          .catch(() => undefined);
+        return NextResponse.json(
+          {
+            order: await prisma.order.findUnique({ where: { id: order.id }, include: orderInclude }),
+            rewardWarning:
+              "Your reward could not be applied, so the order was updated at the full price.",
+          },
+          { status: 200 }
+        );
+      }
+    }
+
+    if (!rewardContext) {
+      await attachOrderToLoyaltyMember({
+        restaurantId: order.restaurantId,
+        orderId: order.id,
+        phone: contact.phone,
+      });
+    }
 
     return NextResponse.json({ order: updatedOrder });
   } catch (error) {

@@ -185,7 +185,7 @@ export function AdminOrders() {
       </div>
 
       {error && (
-        <p role="alert" className="mt-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-300">
+        <p role="alert" className="mt-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-700">
           <TriangleAlert className="h-4 w-4 shrink-0" /> {error}
         </p>
       )}
@@ -228,7 +228,7 @@ export function AdminOrders() {
                         type="button"
                         onClick={() => void setReported(order)}
                         disabled={busyId === order.id}
-                        className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-60"
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] hover:border-amber-500/50 hover:text-amber-600 disabled:opacity-60"
                       >
                         {busyId === order.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />

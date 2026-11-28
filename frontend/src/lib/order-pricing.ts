@@ -1,4 +1,9 @@
-/** Guest-facing prices are whole rupees, matching the menu display. */
+/**
+ * Guest-facing menu prices are whole rupees and are taxed at 10% on top of the
+ * order amount. The tax is charged on what the guest actually pays, so a reward
+ * discount reduces the taxable amount too: 3,600 → tax 360 → 3,960, and with a
+ * 10% reward 3,600 → 3,240 → tax 324 → 3,564.
+ */
 export const TAX_RATE = 0.1;
 
 export const CUSTOMER_STEPS = [
@@ -43,9 +48,13 @@ export type PricedLine = {
 
 export type PriceQuote = {
   subtotal: number;
+  /** 10% sales tax charged on the amount payable after any reward discount. */
   tax: number;
+  /** What the guest pays: subtotal − discount + tax. */
   total: number;
   taxRate: number;
+  /** Rupees taken off the order amount by a redeemed reward. */
+  discount?: number;
 };
 
 export class PricingError extends Error {
@@ -282,9 +291,16 @@ export function priceOrderRequest(menuItems: MenuOptionSource[], requested: Requ
   return { lines, quote: quoteTotals(subtotal) };
 }
 
+/** 10% sales tax on the amount being paid, in whole rupees. */
+export function salesTax(amount: number): number {
+  const rounded = Math.round(amount);
+  if (rounded <= 0) return 0;
+  return Math.round(rounded * TAX_RATE);
+}
+
 export function quoteTotals(subtotal: number): PriceQuote {
   const roundedSubtotal = Math.round(subtotal);
-  const tax = Math.round(roundedSubtotal * TAX_RATE);
+  const tax = salesTax(roundedSubtotal);
   return {
     subtotal: roundedSubtotal,
     tax,
@@ -293,13 +309,48 @@ export function quoteTotals(subtotal: number): PriceQuote {
   };
 }
 
-/** Split a stored order total. Older orders have no tax, so tax is whatever remains. */
-export function splitStoredTotal(itemSubtotal: number, orderTotal: number): PriceQuote {
+/**
+ * Totals with a redeemed reward. The reward comes off the order amount first,
+ * then 10% tax is charged on the discounted amount, so a Rs. 500 order with a
+ * 10% reward charges Rs. 450 + Rs. 45 tax = Rs. 495 and a 20% reward charges
+ * Rs. 400 + Rs. 40 = Rs. 440.
+ */
+export function quoteTotalsWithDiscount(subtotal: number, discount: number): PriceQuote {
+  const roundedSubtotal = Math.round(subtotal);
+  const roundedDiscount = Math.min(
+    Math.max(0, Math.round(discount)),
+    roundedSubtotal
+  );
+  const payable = roundedSubtotal - roundedDiscount;
+  const tax = salesTax(payable);
+  return {
+    subtotal: roundedSubtotal,
+    discount: roundedDiscount,
+    tax,
+    total: payable + tax,
+    taxRate: TAX_RATE,
+  };
+}
+
+/**
+ * Split a stored order total back into the order amount, reward discount, and
+ * tax. The tax line is whatever sits between the discounted amount and the
+ * stored total, so old orders that were stored without a separate tax line
+ * report Rs. 0 instead of inventing one.
+ */
+export function splitStoredTotal(
+  itemSubtotal: number,
+  orderTotal: number,
+  discount = 0
+): PriceQuote {
   const subtotal = Math.round(itemSubtotal);
   const total = Math.round(orderTotal);
+  const roundedDiscount = Math.min(Math.max(0, Math.round(discount)), subtotal);
+  const payable = subtotal - roundedDiscount;
   return {
     subtotal,
-    tax: Math.max(0, total - subtotal),
+    discount: roundedDiscount,
+    tax: Math.max(0, total - payable),
     total,
     taxRate: TAX_RATE,
   };
