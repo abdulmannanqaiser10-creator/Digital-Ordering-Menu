@@ -102,7 +102,7 @@ export function normalizeRewardPhone(
 
   const dialDigits = dial.replace(/\D/g, "");
   let digits = input.replace(/\D/g, "");
-  if (!digits) return { ok: false, error: "Enter your contact number to join 4AM Rewards." };
+  if (!digits) return { ok: false, error: "Enter your contact number to join Café Foodizo Rewards." };
   if (digits.startsWith(dialDigits)) digits = digits.slice(dialDigits.length);
 
   if (dial === "+92") {
@@ -341,7 +341,7 @@ export function redeemReward(
   createId: () => string = () => `tx_${Math.random().toString(36).slice(2, 10)}`
 ): { ledger: RewardLedger; error?: string; redeemed: boolean } {
   const account = ledger.accounts[phone];
-  if (!account) return { ledger, redeemed: false, error: "Join 4AM Rewards before redeeming." };
+  if (!account) return { ledger, redeemed: false, error: "Join Café Foodizo Rewards before redeeming." };
   if (account.transactions.some((tx) => tx.idempotencyKey === idempotencyKey)) {
     return { ledger, redeemed: false };
   }

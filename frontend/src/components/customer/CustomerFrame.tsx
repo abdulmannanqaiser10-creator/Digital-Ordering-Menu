@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   BellRing,
-  Gift,
   Home,
   ReceiptText,
   Search,
@@ -17,16 +16,17 @@ export function padTable(tableNumber: number) {
   return String(tableNumber).padStart(2, "0");
 }
 
-type View = "home" | "menu" | "item" | "cart" | "checkout" | "rewards";
+type View = "home" | "menu" | "item" | "cart" | "checkout" | "rewards" | "thanks" | "track" | "live";
 
 export function CustomerFrame({
-  slug,
+  slug: _slug,
   tableNumber,
   view,
   cartCount,
   homeHref,
   menuHref,
   cartHref,
+  restaurantName,
   hideNavigation = false,
   onSearch,
   service,
@@ -39,6 +39,7 @@ export function CustomerFrame({
   homeHref: string;
   menuHref: string;
   cartHref: string;
+  restaurantName?: string | null;
   hideNavigation?: boolean;
   onSearch?: () => void;
   service?: {
@@ -49,11 +50,12 @@ export function CustomerFrame({
   children: React.ReactNode;
 }) {
   const [serviceOpen, setServiceOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const serviceRef = useRef<HTMLDivElement>(null);
+  const brandName = restaurantName?.trim() || "Café Foodizo";
   const tableLabel = `Table ${padTable(tableNumber)}`;
   const menuActive = view === "menu" || view === "item";
   const cartActive = view === "cart" || view === "checkout";
-  const rewardsHref = `/r/${encodeURIComponent(slug)}/t/${tableNumber}/rewards`;
 
   useEffect(() => {
     if (!serviceOpen) return;
@@ -75,38 +77,38 @@ export function CustomerFrame({
     { href: homeHref, label: "Home", active: view === "home" },
     { href: menuHref, label: "Menu", active: menuActive },
     { href: cartHref, label: "Cart", active: cartActive },
-    { href: rewardsHref, label: "Rewards", active: view === "rewards" },
   ];
 
   const tabs = [
     { href: homeHref, label: "Home", active: view === "home", icon: Home },
     { href: menuHref, label: "Menu", active: menuActive, icon: UtensilsCrossed },
     { href: cartHref, label: "Cart", active: cartActive, icon: ShoppingBag },
-    { href: rewardsHref, label: "Rewards", active: view === "rewards", icon: Gift },
   ];
 
   return (
-    <div className="menu-theme min-h-screen overflow-x-clip">
+    <div className="menu-theme flex min-h-screen flex-col overflow-x-clip">
       <header
-        className={`${hideNavigation ? "hidden " : ""}sticky top-0 z-40 border-b border-[var(--border)] bg-[rgba(255,253,249,0.9)] backdrop-blur-xl`}
+        className={`${hideNavigation ? "hidden " : ""}menu-header-bar sticky top-0 z-40 border-b backdrop-blur-xl`}
       >
         <div className="page-shell mx-auto flex min-h-[var(--header-h)] max-w-6xl items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
           <Link href={homeHref} className="flex min-w-0 items-center gap-3 rounded-full">
-            <Image
-              src="/logo.png"
-              alt="4AM"
-              width={44}
-              height={44}
-              className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-[var(--border)]"
-              priority
-            />
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--burgundy-deep)] ring-1 ring-[var(--gold)]/50">
+              <Image
+                src="/logo.png"
+                alt={brandName}
+                width={44}
+                height={44}
+                className="h-11 w-11 object-contain"
+                priority
+              />
+            </span>
             <span className="min-w-0">
-              <span className="font-display block text-xl leading-none tracking-tight text-[var(--text)]">
-                4AM
+              <span className="font-display block truncate text-xl leading-none tracking-tight text-[var(--on-burgundy)]">
+                {brandName}
               </span>
-              <span className="mt-1 block whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">
+              <span className="mt-1 block whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--champagne)]">
                 {tableLabel}
-                <span className="hidden sm:inline"> · Digital menu</span>
+                <span className="hidden sm:inline"> · We Cook With Passion</span>
               </span>
             </span>
           </Link>
@@ -119,8 +121,8 @@ export function CustomerFrame({
                 aria-current={link.active ? "page" : undefined}
                 className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
                   link.active
-                    ? "bg-[var(--gold-soft)] text-[var(--gold-bright)]"
-                    : "text-[var(--text-muted)] hover:bg-[var(--bg-soft)] hover:text-[var(--text)]"
+                    ? "bg-[var(--gold)]/25 text-[var(--gold-bright)]"
+                    : "text-[var(--on-burgundy)]/80 hover:bg-[var(--on-burgundy)]/10 hover:text-[var(--on-burgundy)]"
                 }`}
               >
                 {link.label}
@@ -129,6 +131,26 @@ export function CustomerFrame({
           </nav>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              className="menu-icon-btn lg:hidden"
+              aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((open) => !open)}
+            >
+              {mobileNavOpen ? (
+                <span className="text-lg leading-none" aria-hidden>
+                  ×
+                </span>
+              ) : (
+                <span className="flex flex-col gap-1" aria-hidden>
+                  <span className="block h-0.5 w-4 rounded bg-current" />
+                  <span className="block h-0.5 w-4 rounded bg-current" />
+                  <span className="block h-0.5 w-4 rounded bg-current" />
+                </span>
+              )}
+            </button>
+
             {onSearch && (
               <button
                 type="button"
@@ -157,7 +179,7 @@ export function CustomerFrame({
                 {serviceOpen && (
                   <div
                     role="menu"
-                    className="menu-card absolute right-0 top-[calc(100%+0.5rem)] z-50 w-60 animate-scale-in p-2"
+                    className="menu-card absolute right-0 top-[calc(100%+0.5rem)] z-50 w-60 animate-scale-in p-2 text-[var(--text)]"
                   >
                     <p className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-dim)]">
                       Table service
@@ -172,7 +194,7 @@ export function CustomerFrame({
                       }}
                       className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--bg-soft)] disabled:opacity-60"
                     >
-                      <BellRing className="h-4 w-4 text-[var(--gold)]" aria-hidden />
+                      <BellRing className="h-4 w-4 text-[var(--burgundy)]" aria-hidden />
                       {service.busy === "WAITER" ? "Calling waiter…" : "Call waiter"}
                     </button>
                     <button
@@ -185,7 +207,7 @@ export function CustomerFrame({
                       }}
                       className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--bg-soft)] disabled:opacity-60"
                     >
-                      <ReceiptText className="h-4 w-4 text-[var(--gold)]" aria-hidden />
+                      <ReceiptText className="h-4 w-4 text-[var(--burgundy)]" aria-hidden />
                       {service.busy === "BILL" ? "Requesting bill…" : "Request bill"}
                     </button>
                   </div>
@@ -202,24 +224,58 @@ export function CustomerFrame({
             >
               <ShoppingBag className="h-5 w-5" aria-hidden />
               {cartCount > 0 && (
-                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--gold-bright)] px-1 text-[10px] font-bold leading-none text-[#fffaf3]">
+                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--gold)] px-1 text-[10px] font-bold leading-none text-[var(--on-gold)]">
                   {cartCount > 99 ? "99+" : cartCount}
                 </span>
               )}
             </Link>
           </div>
         </div>
+
+        {mobileNavOpen && !hideNavigation && (
+          <nav
+            className="border-t border-[var(--on-burgundy)]/15 px-4 py-3 lg:hidden"
+            aria-label="Mobile sections"
+          >
+            <div className="flex flex-col gap-1">
+              {links.map((link) => (
+                <Link
+                  key={link.label}
+                  href={link.href}
+                  aria-current={link.active ? "page" : undefined}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
+                    link.active
+                      ? "bg-[var(--on-burgundy)]/15 text-[var(--gold-bright)]"
+                      : "text-[var(--on-burgundy)]/85 hover:bg-[var(--on-burgundy)]/10"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </div>
+          </nav>
+        )}
       </header>
 
       <div
-        className={`page-shell mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 ${
+        className={`page-shell mx-auto w-full max-w-6xl flex-1 px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8 ${
           hideNavigation
             ? "pb-8"
-            : "pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-12"
+            : "pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-10"
         }`}
       >
         {children}
       </div>
+
+      {!hideNavigation && (
+        <footer className="menu-footer-bar mt-auto hidden border-t lg:block">
+          <div className="page-shell mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6 lg:px-8">
+            <p className="font-display text-lg text-[var(--on-burgundy)]">{brandName}</p>
+            <p className="text-xs text-[var(--champagne)]">We Cook With Passion · Table {padTable(tableNumber)}</p>
+          </div>
+        </footer>
+      )}
 
       {!hideNavigation && (
         <nav className="menu-bottom-nav" aria-label="Customer sections">

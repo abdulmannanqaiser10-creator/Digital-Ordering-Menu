@@ -9,7 +9,7 @@ export default function NotFound() {
           This table or order link is not available. Check the number and try again.
         </p>
         <Link href="/" className="menu-btn mt-5">
-          Back to 4AM
+          Back to Café Foodizo
         </Link>
       </div>
     </div>
