@@ -591,7 +591,7 @@ export async function validateOrderReward(input: {
     }),
   ]);
   if (!account) {
-    throw new RewardHttpError("That contact number is not registered with Café Foodizo Rewards yet.", 400, "REWARDS_ACCOUNT_REQUIRED");
+    throw new RewardHttpError("That contact number is not registered with 4AM Rewards yet.", 400, "REWARDS_ACCOUNT_REQUIRED");
   }
   const catalogReward = loyaltyRow
     ? toLoyaltyCatalogReward(loyaltyRow)

@@ -122,10 +122,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       },
     });
 
-    const includeDelivery = (contact.orderType ?? order.orderType) === "TAKE_AWAY";
     let priced;
     try {
-      priced = priceOrderRequest(menuItems, items, { includeDelivery });
+      priced = priceOrderRequest(menuItems, items);
     } catch (error) {
       if (error instanceof PricingError) {
         return NextResponse.json({ error: error.message }, { status: 400 });
@@ -142,7 +141,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       const phone = rewardsPhone?.trim() || contact.phone || order.customerPhone;
       if (!phone) {
         return NextResponse.json(
-          { error: "Enter the phone number registered with Café Foodizo Rewards to use this reward." },
+          { error: "Enter the phone number registered with 4AM Rewards to use this reward." },
           { status: 400 }
         );
       }
@@ -167,7 +166,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       }
     }
     const quote = rewardContext
-      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount, { includeDelivery })
+      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount)
       : { ...priced.quote, discount: 0 };
 
     const updatedOrder = await prisma.$transaction(

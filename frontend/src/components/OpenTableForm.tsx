@@ -18,7 +18,7 @@ export function OpenTableForm() {
       inputRef.current?.focus();
       return;
     }
-    router.push(`/lex/t/${number}`);
+    router.push(`/r/4am/t/${number}`);
   }
 
   return (

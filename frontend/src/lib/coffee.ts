@@ -8,10 +8,3 @@ export const COFFEE = {
   beans: `https://images.unsplash.com/photo-1447933601403-0c6688de566e?${q}&w=900`,
   fallback: `https://images.unsplash.com/photo-1511920170033-f8396924c348?${q}&w=800`,
 } as const;
-
-/** Home hero slides — restaurant cover is prepended at runtime when available. */
-export const HERO_SLIDES = [
-  { src: COFFEE.hero, alt: "Signature dishes at Café Foodizo" },
-  { src: COFFEE.interior, alt: "Warm café dining room" },
-  { src: COFFEE.latte, alt: "Freshly prepared drinks" },
-] as const;

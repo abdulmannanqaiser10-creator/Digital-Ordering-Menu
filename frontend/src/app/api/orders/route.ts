@@ -88,10 +88,9 @@ export async function POST(request: Request) {
       },
     });
 
-    const includeDelivery = contact.orderType === "TAKE_AWAY";
     let priced;
     try {
-      priced = priceOrderRequest(menuItems, items, { includeDelivery });
+      priced = priceOrderRequest(menuItems, items);
     } catch (error) {
       if (error instanceof PricingError) {
         return NextResponse.json({ error: error.message }, { status: 400 });
@@ -106,7 +105,7 @@ export async function POST(request: Request) {
       const phone = rewardsPhone?.trim() || contact.phone;
       if (!phone) {
         return NextResponse.json(
-          { error: "Enter the phone number registered with Café Foodizo Rewards to use this reward." },
+          { error: "Enter the phone number registered with 4AM Rewards to use this reward." },
           { status: 400 }
         );
       }
@@ -132,9 +131,9 @@ export async function POST(request: Request) {
     }
 
     // Discount comes off the subtotal first, then the 10% tax is charged on the
-    // discounted amount. Takeaway delivery (Rs. 200) is added once after tax.
+    // discounted amount and added to the bill.
     const quote = rewardContext
-      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount, { includeDelivery })
+      ? quoteTotalsWithDiscount(priced.quote.subtotal, rewardContext.discount)
       : { ...priced.quote, discount: 0 };
     const orderTotal = quote.total;
 

@@ -19,11 +19,6 @@ import {
   type RewardProgram,
   type RewardTx,
 } from "@/lib/rewards";
-import {
-  readRewardStorage,
-  removeRewardStorage,
-  writeRewardStorage,
-} from "@/lib/storage-keys";
 
 export type RewardSnapshot = {
   phone: string;
@@ -58,9 +53,14 @@ type SaveInput = {
   tableNumber?: number | null;
 };
 
-function readIds(raw: string | null): string[] {
+const sessionKey = (slug: string) => `4am-rewards-session:v1:${slug}`;
+const ledgerKey = (slug: string) => `4am-rewards-ledger:v1:${slug}`;
+const pendingKey = (slug: string) => `4am-rewards-pending:v1:${slug}`;
+const catalogKey = (slug: string) => `4am-rewards-catalog:v1:${slug}`;
+
+function readIds(key: string): string[] {
   try {
-    const parsed = JSON.parse(raw || "[]") as unknown;
+    const parsed = JSON.parse(localStorage.getItem(key) || "[]") as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
   } catch {
@@ -70,7 +70,7 @@ function readIds(raw: string | null): string[] {
 
 function readLedger(slug: string): RewardLedger {
   try {
-    const parsed = JSON.parse(readRewardStorage("ledger", slug) || "") as RewardLedger;
+    const parsed = JSON.parse(localStorage.getItem(ledgerKey(slug)) || "") as RewardLedger;
     if (!parsed || typeof parsed !== "object" || !parsed.accounts || !parsed.claimedOrders) return emptyLedger();
     return parsed;
   } catch {
@@ -79,12 +79,12 @@ function readLedger(slug: string): RewardLedger {
 }
 
 function writeLedger(slug: string, ledger: RewardLedger) {
-  writeRewardStorage("ledger", slug, JSON.stringify(ledger));
+  localStorage.setItem(ledgerKey(slug), JSON.stringify(ledger));
 }
 
 export function readRewardSession(slug: string): string | null {
   try {
-    const phone = readRewardStorage("session", slug);
+    const phone = localStorage.getItem(sessionKey(slug));
     return phone || null;
   } catch {
     return null;
@@ -92,35 +92,36 @@ export function readRewardSession(slug: string): string | null {
 }
 
 export function writeRewardSession(slug: string, phone: string) {
-  writeRewardStorage("session", slug, phone);
+  localStorage.setItem(sessionKey(slug), phone);
 }
 
 export function clearRewardSession(slug: string) {
-  removeRewardStorage("session", slug);
+  localStorage.removeItem(sessionKey(slug));
 }
 
 export function rememberPlacedOrder(slug: string, orderId: string) {
-  const ids = readIds(readRewardStorage("pending", slug));
+  const ids = readIds(pendingKey(slug));
   if (!ids.includes(orderId)) ids.push(orderId);
-  writeRewardStorage("pending", slug, JSON.stringify(ids.slice(-20)));
+  localStorage.setItem(pendingKey(slug), JSON.stringify(ids.slice(-20)));
 }
 
 export function readPendingOrders(slug: string): string[] {
-  return readIds(readRewardStorage("pending", slug));
+  return readIds(pendingKey(slug));
 }
 
 function clearPending(slug: string, orderIds: string[]) {
   const left = readPendingOrders(slug).filter((id) => !orderIds.includes(id));
-  writeRewardStorage("pending", slug, JSON.stringify(left));
+  localStorage.setItem(pendingKey(slug), JSON.stringify(left));
 }
 
-export function rewardsEntryPath(slug: string, table: number, _orderId?: string) {
-  return orderFlowPaths(slug, table).home;
+export function rewardsEntryPath(slug: string, table: number, orderId?: string) {
+  const paths = orderFlowPaths(slug, table);
+  return readRewardSession(slug) ? paths.rewards(orderId) : paths.rewardsJoin(orderId);
 }
 
 function readCachedCatalog(slug: string): RewardCatalogSnapshot | null {
   try {
-    const parsed = JSON.parse(readRewardStorage("catalog", slug) || "null") as RewardCatalogSnapshot | null;
+    const parsed = JSON.parse(localStorage.getItem(catalogKey(slug)) || "null") as RewardCatalogSnapshot | null;
     if (!parsed || !Array.isArray(parsed.rewards)) return null;
     return parsed;
   } catch {
@@ -130,7 +131,7 @@ function readCachedCatalog(slug: string): RewardCatalogSnapshot | null {
 
 function cacheCatalog(slug: string, snapshot: RewardCatalogSnapshot) {
   try {
-    writeRewardStorage("catalog", slug, JSON.stringify(snapshot));
+    localStorage.setItem(catalogKey(slug), JSON.stringify(snapshot));
   } catch {
     /* Private browsing may block storage; the catalog still works online. */
   }

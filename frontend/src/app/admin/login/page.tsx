@@ -41,18 +41,16 @@ export default function AdminLoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
-          <span className="mx-auto mb-4 flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-full bg-[var(--navy)] ring-1 ring-[var(--gold)]/40">
-            <Image
-              src="/logo.png"
-              alt="Café Foodizo"
-              width={72}
-              height={72}
-              className="h-[72px] w-[72px] object-contain"
-              priority
-            />
-          </span>
-          <h1 className="font-display text-2xl text-[var(--navy)]">Staff Login</h1>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">Café Foodizo · Sign in to manage your restaurant</p>
+          <Image
+            src="/logo.png"
+            alt="4AM"
+            width={72}
+            height={72}
+            className="mx-auto mb-4 h-[72px] w-[72px] rounded-full object-cover"
+            priority
+          />
+          <h1 className="font-display text-2xl text-[var(--gold-bright)]">Staff Login</h1>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">Sign in to manage your restaurant</p>
         </div>
 
         <form

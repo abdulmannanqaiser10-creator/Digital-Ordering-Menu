@@ -22,7 +22,7 @@ export function CoffeeImage({
   }, [src]);
 
   if (stage >= candidates.length) {
-    return <div className={`bg-[var(--bg-soft)] ${className}`} role="img" aria-label={alt} />;
+    return <div className={`bg-[#e7d7c4] ${className}`} role="img" aria-label={alt} />;
   }
 
   return (

@@ -6,11 +6,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   BellRing,
+  Check,
   ChefHat,
   ChevronLeft,
   Coffee,
   Croissant,
   CupSoda,
+  Gift,
   GlassWater,
   Heart,
   IceCream,
@@ -28,9 +30,8 @@ import {
   X,
 } from "lucide-react";
 import { formatMoney } from "@/lib/utils";
-import { COFFEE, HERO_SLIDES } from "@/lib/coffee";
+import { COFFEE } from "@/lib/coffee";
 import {
-  DELIVERY_FEE,
   PAYMENT_METHODS,
   PricingError,
   changeLineQty,
@@ -41,18 +42,22 @@ import {
   resolveItemOptions,
   priceRequestedLine,
   quoteTotals,
+  quoteTotalsWithDiscount,
   type PaymentMethodId,
 } from "@/lib/order-pricing";
 import { CategoryScroller } from "@/components/customer/CategoryScroller";
 import { CoffeeImage } from "@/components/customer/CoffeeImage";
 import { CustomerFrame, padTable } from "@/components/customer/CustomerFrame";
 import {
-  clearCartStorage,
-  readCartRaw,
-  readSubmitId,
-  writeCartRaw,
-  writeSubmitId,
-} from "@/lib/storage-keys";
+  loadRewardAccount,
+  loadRewardCatalog,
+  lookupRewardsAccount,
+  readRewardSession,
+  rememberPlacedOrder,
+  saveRewardAccount,
+  type CheckoutRewards,
+} from "@/lib/rewards-client";
+import { describeRewardValue, rewardApplicability } from "@/lib/rewards";
 
 type MenuItem = {
   id: string;
@@ -188,7 +193,8 @@ export function CustomerMenu({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const paths = orderFlowPaths(restaurant.slug, tableNumber);
-  const cartStorageKey = `${restaurant.slug}:${tableNumber}`;
+  const cartStorageKey = `4am-cart:${restaurant.slug}:${tableNumber}`;
+  const submitStorageKey = `4am-submit:${restaurant.slug}:${tableNumber}`;
 
   const [categories, setCategories] = useState(initialCategories);
   const [categoriesBaseline, setCategoriesBaseline] = useState(initialCategories);
@@ -209,9 +215,12 @@ export function CustomerMenu({
   const [detailVariant, setDetailVariant] = useState("");
   const [detailAddOns, setDetailAddOns] = useState<string[]>([]);
   const [detailInstructions, setDetailInstructions] = useState("");
-  const [heroIndex, setHeroIndex] = useState(0);
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [rewardOffers, setRewardOffers] = useState<{ id: string; name: string; pointsCost: number }[]>([]);
+  const [checkoutRewards, setCheckoutRewards] = useState<CheckoutRewards | null>(null);
+  const [selectedRewardId, setSelectedRewardId] = useState<string | null>(null);
+  const [rewardsChecking, setRewardsChecking] = useState(false);
   const submitLock = useRef(false);
+  const rewardCardRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const categoriesRef = useRef(categories);
   const searchRef = useRef<HTMLInputElement>(null);
   const focusSearchRef = useRef(false);
@@ -256,8 +265,70 @@ export function CustomerMenu({
     };
   }, [restaurant.slug]);
 
+  // Load the active loyalty rewards from the shared database for the home preview.
+  useEffect(() => {
+    if (!restaurant.slug) return;
+    let cancelled = false;
+    loadRewardCatalog(restaurant.slug)
+      .then((snapshot) => {
+        if (!cancelled) setRewardOffers(snapshot.rewards);
+      })
+      .catch(() => {
+        // The rewards preview is optional; the rewards page itself surfaces errors.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [restaurant.slug]);
 
+  // Prefill checkout contact details from the customer's saved rewards account.
+  useEffect(() => {
+    if (view !== "checkout" || isEditMode) return;
+    const sessionPhone = readRewardSession(restaurant.slug);
+    if (!sessionPhone) return;
+    let cancelled = false;
+    loadRewardAccount(restaurant.slug, sessionPhone)
+      .then((account) => {
+        if (cancelled || !account) return;
+        setCustomerPhone((current) => current || account.phone);
+      })
+      .catch(() => {
+        // No saved account yet; leave the fields blank for the customer to fill.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, isEditMode, restaurant.slug]);
 
+  // Returning customer: look the number up so the balance and rewards appear live.
+  useEffect(() => {
+    if (view !== "checkout" || isEditMode) {
+      return;
+    }
+    const phone = customerPhone.trim();
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (phone.length < 6) {
+        if (!cancelled) {
+          setCheckoutRewards(null);
+          setSelectedRewardId(null);
+          setRewardsChecking(false);
+        }
+        return;
+      }
+      setRewardsChecking(true);
+      void lookupRewardsAccount(restaurant.slug, phone).then((result) => {
+        if (cancelled) return;
+        setCheckoutRewards(result);
+        if (!result?.found) setSelectedRewardId(null);
+        setRewardsChecking(false);
+      });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [customerPhone, isEditMode, restaurant.slug, view]);
 
   useEffect(() => {
     let cancelled = false;
@@ -343,7 +414,7 @@ export function CustomerMenu({
       }
 
       try {
-        const raw = readCartRaw(restaurant.slug, tableNumber);
+        const raw = sessionStorage.getItem(cartStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw) as unknown;
           if (Array.isArray(parsed) && !cancelled) {
@@ -360,7 +431,7 @@ export function CustomerMenu({
     return () => {
       cancelled = true;
     };
-  }, [cartStorageKey, editingOrderId, restaurant.slug, tableNumber]);
+  }, [cartStorageKey, editingOrderId]);
 
   useEffect(() => {
     if (!cartReady) return;
@@ -378,11 +449,11 @@ export function CustomerMenu({
   useEffect(() => {
     if (!cartReady) return;
     try {
-      writeCartRaw(restaurant.slug, tableNumber, JSON.stringify(cart));
+      sessionStorage.setItem(cartStorageKey, JSON.stringify(cart));
     } catch {
       /* Storage can be unavailable in private browsing. */
     }
-  }, [cart, cartReady, restaurant.slug, tableNumber]);
+  }, [cart, cartReady, cartStorageKey]);
 
   useEffect(() => {
     if (editMode !== "edit" || !editingOrderId || searchParams.get("view") === "checkout") return;
@@ -449,39 +520,43 @@ export function CustomerMenu({
     () => cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0),
     [cart]
   );
-  const includeDelivery = orderType === "TAKE_AWAY";
-  const quote = quoteTotals(cartSubtotal, { includeDelivery });
+  const quote = quoteTotals(cartSubtotal);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
 
-  const checkoutQuote = quote;
-
-  const heroSlides = useMemo(() => {
-    const slides: { src: string; alt: string }[] = HERO_SLIDES.map((slide) => ({
-      src: slide.src,
-      alt: slide.alt,
+  const rewardLines = useMemo(
+    () =>
+      cart.map((line) => ({
+        menuItemId: line.menuItemId,
+        unitPrice: line.unitPrice,
+        subtotal: line.unitPrice * line.quantity,
+      })),
+    [cart]
+  );
+  const rewardPoints = checkoutRewards?.found ? checkoutRewards.balance : 0;
+  const rewardChoices = useMemo(() => {
+    if (!checkoutRewards?.found || !checkoutRewards.program?.enabled) return [];
+    return checkoutRewards.rewards.map((reward) => ({
+      reward,
+      check: rewardApplicability(reward, rewardPoints, rewardLines),
     }));
-    if (restaurant.coverImage) {
-      slides.unshift({ src: restaurant.coverImage, alt: `${restaurant.name} dining` });
-    }
-    return slides;
-  }, [restaurant.coverImage, restaurant.name]);
+  }, [checkoutRewards, rewardPoints, rewardLines]);
+  const selectedRewardChoice = rewardChoices.find((choice) => choice.reward.id === selectedRewardId) ?? null;
+  const rewardDiscount = selectedRewardChoice?.check.eligible ? selectedRewardChoice.check.discount : 0;
+  // Matches the server: the reward comes off the order amount, then 10% tax is
+  // charged on the discounted amount.
+  const checkoutQuote = quoteTotalsWithDiscount(cartSubtotal, rewardDiscount);
 
-  useEffect(() => {
-    if (view !== "home" || heroSlides.length < 2) return;
-    const id = window.setInterval(() => {
-      setHeroIndex((current) => (current + 1) % heroSlides.length);
-    }, 5000);
-    return () => window.clearInterval(id);
-  }, [view, heroSlides.length]);
-
-  useEffect(() => {
-    if (!lightbox) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setLightbox(null);
+  // Drop a selected reward as soon as it no longer applies (cart or balance changed).
+  const [rewardChoicesSeen, setRewardChoicesSeen] = useState(rewardChoices);
+  if (rewardChoicesSeen !== rewardChoices) {
+    setRewardChoicesSeen(rewardChoices);
+    if (
+      selectedRewardId &&
+      !rewardChoices.some((choice) => choice.reward.id === selectedRewardId && choice.check.eligible)
+    ) {
+      setSelectedRewardId(null);
     }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [lightbox]);
+  }
   const detailItem = itemId ? itemsById.get(itemId) ?? null : null;
   if (view === "item" && itemId && detailItem && detailFor !== itemId) {
     const parsed = resolveItemOptions(detailItem);
@@ -536,7 +611,7 @@ export function CustomerMenu({
     setCart((current) => {
       const next = recipe(current);
       try {
-        writeCartRaw(restaurant.slug, tableNumber, JSON.stringify(next));
+        sessionStorage.setItem(cartStorageKey, JSON.stringify(next));
       } catch {
         /* Storage can be unavailable in private browsing. */
       }
@@ -620,8 +695,8 @@ export function CustomerMenu({
     try {
       let sessionId: string | undefined;
       if (!isEditMode) {
-        sessionId = readSubmitId(restaurant.slug, tableNumber) || crypto.randomUUID();
-        writeSubmitId(restaurant.slug, tableNumber, sessionId);
+        sessionId = sessionStorage.getItem(submitStorageKey) || crypto.randomUUID();
+        sessionStorage.setItem(submitStorageKey, sessionId);
       }
       const res = await fetch(isEditMode ? `/api/orders/${editingOrderId}` : "/api/orders", {
         method: isEditMode ? "PATCH" : "POST",
@@ -635,6 +710,8 @@ export function CustomerMenu({
           orderType,
           paymentMethod,
           sessionId,
+          rewardsPhone: selectedRewardChoice?.check.eligible && checkoutRewards?.found ? checkoutRewards.phone : null,
+          rewardId: selectedRewardChoice?.check.eligible ? selectedRewardChoice.reward.id : null,
           items: cart.map((line) => ({
             menuItemId: line.menuItemId,
             quantity: line.quantity,
@@ -647,6 +724,9 @@ export function CustomerMenu({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Could not place the order.");
+        if (data.code === "REWARDS_ACCOUNT_REQUIRED" || data.code === "REWARD_BALANCE_CHANGED") {
+          setSelectedRewardId(null);
+        }
         return;
       }
       const orderId = data.order?.id as string | undefined;
@@ -654,11 +734,32 @@ export function CustomerMenu({
         setError("The café did not confirm this order. Please try again.");
         return;
       }
-      clearCartStorage(restaurant.slug, tableNumber);
+      sessionStorage.removeItem(cartStorageKey);
+      sessionStorage.removeItem(submitStorageKey);
       saveCart(() => []);
+      setSelectedRewardId(null);
+      setCheckoutRewards(null);
+      rememberPlacedOrder(restaurant.slug, orderId);
+      const rewardPhone = readRewardSession(restaurant.slug);
+      if (rewardPhone) {
+        try {
+          await saveRewardAccount({
+            restaurantSlug: restaurant.slug,
+            phone: rewardPhone,
+            countryCode: "+92",
+            orderIds: [orderId],
+            tableNumber,
+          });
+        } catch {
+          /* The order is already saved. Points stay pending until rewards opens. */
+        }
+      }
       const confirm = new URLSearchParams();
       confirm.set("view", "confirm");
       if (isEditMode) confirm.set("updated", "1");
+      if (data.reward?.name) confirm.set("applied", String(data.reward.name));
+      if (data.rewardWarning) confirm.set("warn", "1");
+      if (typeof data.pointsEarned === "number" && data.pointsEarned > 0) confirm.set("pts", String(data.pointsEarned));
       router.push(`${paths.order(orderId)}?${confirm.toString()}`);
     } catch {
       setError("Network error. You can try again. If the order already went through, this will open the same order.");
@@ -695,7 +796,6 @@ export function CustomerMenu({
       homeHref={paths.home}
       menuHref={paths.menu}
       cartHref={paths.cart}
-      restaurantName={restaurant.name}
       onSearch={openSearch}
       service={{
         busy: serviceBusy,
@@ -705,41 +805,31 @@ export function CustomerMenu({
     >
       {view === "home" && (
         <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(19rem,0.85fr)] lg:items-start lg:gap-7">
-          <section className="animate-fade-up relative min-h-[22rem] overflow-hidden rounded-[2rem] shadow-[var(--shadow-lift)] sm:min-h-[28rem] lg:min-h-[34rem]">
-            {heroSlides.map((slide, index) => (
-              <div
-                key={`${slide.src}-${index}`}
-                className={`absolute inset-0 transition-opacity duration-700 ease-out ${
-                  index === heroIndex % heroSlides.length ? "opacity-100" : "opacity-0"
-                }`}
-                aria-hidden={index !== heroIndex % heroSlides.length}
-              >
-                <CoffeeImage
-                  src={slide.src}
-                  alt={slide.alt}
-                  className="absolute inset-0 h-full w-full object-cover"
-                  priority={index === 0}
-                />
-              </div>
-            ))}
-            <div className="absolute inset-0 bg-gradient-to-t from-[var(--burgundy-deep)]/90 via-[var(--burgundy)]/45 to-black/10" />
+          <section className="animate-fade-up relative min-h-[22rem] overflow-hidden rounded-[2rem] shadow-[var(--shadow)] sm:min-h-[28rem] lg:min-h-[34rem]">
+            <CoffeeImage
+              src={restaurant.coverImage || COFFEE.hero}
+              alt={`${restaurant.name} dining`}
+              className="absolute inset-0 h-full w-full object-cover"
+              priority
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/10" />
             <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-4 sm:p-6">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--champagne)]/40 bg-[var(--burgundy-deep)]/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--champagne)] backdrop-blur">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/90 backdrop-blur">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden /> Digital menu
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--champagne)]/40 bg-[var(--burgundy-deep)]/50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--champagne)] backdrop-blur">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/90 backdrop-blur">
                 <MapPin className="h-3.5 w-3.5" aria-hidden /> Table {padTable(tableNumber)}
               </span>
             </div>
-            <div className="relative flex h-full min-h-[22rem] flex-col justify-end p-5 text-[var(--on-burgundy)] sm:min-h-[28rem] sm:p-8 lg:min-h-[34rem] lg:p-10">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-[var(--champagne)]">Welcome to</p>
-              <h1 className="menu-title mt-2 text-5xl text-[var(--on-burgundy)] sm:text-7xl lg:text-8xl">{restaurant.name}</h1>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--off-white)]/90 sm:text-base">
-                {restaurant.description || "We Cook With Passion."}
+            <div className="relative flex h-full min-h-[22rem] flex-col justify-end p-5 text-white sm:min-h-[28rem] sm:p-8 lg:min-h-[34rem] lg:p-10">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-white/75">Welcome to</p>
+              <h1 className="menu-title mt-2 text-5xl text-white sm:text-7xl lg:text-8xl">{restaurant.name}</h1>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-white/85 sm:text-base">
+                {restaurant.description || "Authentic flavors, freshly prepared and served with care."}
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-2.5">
                 <button type="button" onClick={() => go("menu")} className="menu-btn menu-btn--inline">
-                  Explore Menu <ArrowRight className="h-4 w-4" aria-hidden />
+                  Explore menu <ArrowRight className="h-4 w-4" aria-hidden />
                 </button>
                 <button
                   type="button"
@@ -749,24 +839,6 @@ export function CustomerMenu({
                   <Search className="h-4 w-4" aria-hidden /> Search items
                 </button>
               </div>
-              {heroSlides.length > 1 && (
-                <div className="mt-5 flex gap-1.5" aria-label="Hero slides">
-                  {heroSlides.map((_, index) => (
-                    <button
-                      key={index}
-                      type="button"
-                      aria-label={`Show slide ${index + 1}`}
-                      aria-current={index === heroIndex % heroSlides.length}
-                      onClick={() => setHeroIndex(index)}
-                      className={`h-1.5 rounded-full transition-all ${
-                        index === heroIndex % heroSlides.length
-                          ? "w-6 bg-[var(--gold-bright)]"
-                          : "w-1.5 bg-[var(--on-burgundy)]/40"
-                      }`}
-                    />
-                  ))}
-                </div>
-              )}
             </div>
           </section>
 
@@ -850,6 +922,29 @@ export function CustomerMenu({
               </div>
             </div>
 
+            {rewardOffers.length > 0 && (
+              <div className="menu-card animate-fade-up p-4" style={{ animationDelay: "200ms" }}>
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 font-display text-xl">
+                    <Gift className="h-5 w-5 text-[var(--gold)]" aria-hidden />
+                    Rewards
+                  </h2>
+                  <Link href={paths.rewards()} className="text-xs font-semibold text-[var(--gold-bright)] hover:underline">
+                    View all
+                  </Link>
+                </div>
+                <ul className="mt-3 grid gap-2">
+                  {rewardOffers.slice(0, 3).map((reward) => (
+                    <li key={reward.id} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate">{reward.name}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--gold-soft)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--gold-bright)]">
+                        {reward.pointsCost.toLocaleString()} pts
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           <div className="min-w-0 lg:col-span-2">
@@ -931,7 +1026,7 @@ export function CustomerMenu({
                   <p className="menu-eyebrow flex items-center gap-1.5">
                     <ChefHat className="h-3.5 w-3.5" aria-hidden /> Chef&apos;s picks
                   </p>
-                  <h2 className="menu-title mt-1 text-2xl sm:text-3xl">You may be interested in…</h2>
+                  <h2 className="menu-title mt-1 text-2xl sm:text-3xl">Worth coming back for</h2>
                 </div>
               </div>
               <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -952,7 +1047,7 @@ export function CustomerMenu({
                       </span>
                       <span className="block p-3.5">
                         <span className="block truncate font-display text-lg leading-tight">{item.name}</span>
-                        <span className="mt-1 block text-sm font-bold text-[var(--gold)]">
+                        <span className="mt-1 block text-sm font-bold text-[var(--gold-bright)]">
                           {formatMoney(item.price)}
                         </span>
                       </span>
@@ -987,10 +1082,10 @@ export function CustomerMenu({
             </span>
           </div>
 
-          <div className="sticky-search sticky z-30 -mx-4 mt-4 border-y px-4 py-2.5 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+          <div className="sticky-search sticky z-30 -mx-4 mt-4 border-y border-[var(--border)]/70 bg-[rgba(246,240,230,0.94)] px-4 py-2.5 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
             <div role="search" className="relative">
               <Search
-                className="pointer-events-none absolute left-4 top-1/2 h-[1.15rem] w-[1.15rem] -translate-y-1/2 text-[var(--burgundy)]"
+                className="pointer-events-none absolute left-4 top-1/2 h-[1.15rem] w-[1.15rem] -translate-y-1/2 text-[var(--gold)]"
                 aria-hidden
               />
               <input
@@ -1008,8 +1103,8 @@ export function CustomerMenu({
                     clearSearch();
                   }
                 }}
-                placeholder="Search dishes…"
-                aria-label="Search menu items"
+                placeholder="Search Items"
+                aria-label="Search Items"
                 aria-controls="menu-results"
                 className="menu-input menu-search"
               />
@@ -1026,8 +1121,10 @@ export function CustomerMenu({
                     type="button"
                     aria-pressed={activeCategory === "all"}
                     onClick={() => go("menu", { category: "all" })}
-                    className={`menu-chip min-h-9 px-4 text-sm ${
-                      activeCategory === "all" ? "menu-chip--active" : "hover:border-[var(--burgundy)]"
+                    className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
+                      activeCategory === "all"
+                        ? "bg-[var(--gold)] text-[#fffaf3]"
+                        : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
                     }`}
                   >
                     All
@@ -1037,17 +1134,11 @@ export function CustomerMenu({
                       key={category.id}
                       type="button"
                       aria-pressed={activeCategory === category.id}
-                      onClick={() => {
-                        go("menu", { category: category.id });
-                        window.requestAnimationFrame(() => {
-                          document.getElementById(`cat-${category.id}`)?.scrollIntoView({
-                            behavior: "smooth",
-                            block: "start",
-                          });
-                        });
-                      }}
-                      className={`menu-chip min-h-9 px-4 text-sm ${
-                        activeCategory === category.id ? "menu-chip--active" : "hover:border-[var(--burgundy)]"
+                      onClick={() => go("menu", { category: category.id })}
+                      className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
+                        activeCategory === category.id
+                          ? "bg-[var(--gold)] text-[#fffaf3]"
+                          : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
                       }`}
                     >
                       {category.name}
@@ -1076,7 +1167,7 @@ export function CustomerMenu({
               <button
                 type="button"
                 onClick={clearSearch}
-                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)]/70 px-3 text-xs font-semibold text-[var(--gold-bright)]"
+                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-white/70 px-3 text-xs font-semibold text-[var(--gold-bright)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden /> Clear search
               </button>
@@ -1127,51 +1218,69 @@ export function CustomerMenu({
                   </button>
                 </div>
               </div>
-            ) : activeCategory === "all" && !searching ? (
-              <div className="mt-3 space-y-8">
-                {navCategories.map((category) => {
-                  const items = category.items.filter((item) => item.available);
-                  if (items.length === 0) return null;
+            ) : (
+              <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {visibleItems.map((item, index) => {
+                  const badge = itemBadge(item);
+                  const categoryName = itemCategoryNames.get(item.id);
                   return (
-                    <section key={category.id} id={`cat-${category.id}`} className="scroll-mt-36">
-                      <h2 className="menu-title text-2xl text-[var(--burgundy)]">{category.name}</h2>
-                      <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                        {items.map((item, index) => (
-                          <MenuItemCard
-                            key={item.id}
-                            item={item}
-                            index={index}
-                            onOpen={() => go("item", { item: item.id })}
-                            onLightbox={() =>
-                              setLightbox({
-                                src: item.imageUrl || COFFEE.fallback,
-                                alt: item.name,
-                              })
-                            }
+                    <li
+                      key={item.id}
+                      className="min-w-0 animate-fade-up"
+                      style={{ animationDelay: `${Math.min(index * 35, 280)}ms` }}
+                    >
+                      <article className="menu-card menu-card-hover group flex h-full items-stretch gap-3 p-2.5 md:block md:p-0">
+                        <button
+                          type="button"
+                          onClick={() => go("item", { item: item.id })}
+                          className="menu-media relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl md:aspect-[4/3] md:h-auto md:w-full md:rounded-none"
+                          aria-label={`View ${item.name}`}
+                        >
+                          <CoffeeImage
+                            src={item.imageUrl || COFFEE.fallback}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
                           />
-                        ))}
-                      </ul>
-                    </section>
+                          {badge && (
+                            <span className="menu-badge absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate">
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                        <div className="flex min-w-0 flex-1 flex-col px-0.5 md:p-4">
+                          <button
+                            type="button"
+                            onClick={() => go("item", { item: item.id })}
+                            className="min-w-0 text-left"
+                          >
+                            {searching && categoryName && (
+                              <span className="menu-eyebrow block truncate">{categoryName}</span>
+                            )}
+                            <span className="mt-0.5 line-clamp-2 block font-display text-lg leading-snug">
+                              {item.name}
+                            </span>
+                            <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-[var(--text-muted)]">
+                              {item.description}
+                            </span>
+                          </button>
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+                            <span className="text-sm font-bold text-[var(--gold-bright)]">
+                              {formatMoney(item.price)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => go("item", { item: item.id })}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--gold)] px-3 text-[11px] font-bold uppercase tracking-wide text-[#fffaf3] transition hover:bg-[var(--gold-bright)]"
+                              aria-label={`Add ${item.name}`}
+                            >
+                              <Plus className="h-3.5 w-3.5" aria-hidden /> Add
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    </li>
                   );
                 })}
-              </div>
-            ) : (
-              <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {visibleItems.map((item, index) => (
-                  <MenuItemCard
-                    key={item.id}
-                    item={item}
-                    index={index}
-                    categoryName={searching ? itemCategoryNames.get(item.id) : undefined}
-                    onOpen={() => go("item", { item: item.id })}
-                    onLightbox={() =>
-                      setLightbox({
-                        src: item.imageUrl || COFFEE.fallback,
-                        alt: item.name,
-                      })
-                    }
-                  />
-                ))}
               </ul>
             )}
           </div>
@@ -1215,7 +1324,7 @@ export function CustomerMenu({
                   <button
                     type="button"
                     onClick={() => go("menu")}
-                    className="absolute right-3 top-3 hidden min-h-10 items-center gap-1 rounded-full bg-[var(--bg-card)]/90 px-3.5 text-sm font-semibold text-[var(--text)] backdrop-blur lg:inline-flex"
+                    className="absolute right-3 top-3 hidden min-h-10 items-center gap-1 rounded-full bg-white/90 px-3.5 text-sm font-semibold text-[var(--text)] backdrop-blur lg:inline-flex"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden /> Menu
                   </button>
@@ -1243,7 +1352,7 @@ export function CustomerMenu({
                           className={`min-h-11 rounded-full border px-4 text-sm font-medium transition-colors ${
                             detailVariant === variant.name
                               ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
-                              : "border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--gold)]"
+                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
                           }`}
                         >
                           {variant.name}
@@ -1264,7 +1373,7 @@ export function CustomerMenu({
                           className={`flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3 transition-colors ${
                             detailAddOns.includes(addOn.name)
                               ? "border-[var(--gold)] bg-[var(--gold-soft)]"
-                              : "border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--gold)]"
+                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
                           }`}
                         >
                           <span className="flex items-center gap-3 text-sm font-medium">
@@ -1310,7 +1419,7 @@ export function CustomerMenu({
                     <button
                       type="button"
                       aria-label="Decrease quantity"
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] transition-colors hover:border-[var(--gold)]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
                       onClick={() => setDetailQty((qty) => Math.max(1, qty - 1))}
                     >
                       <Minus className="h-4 w-4" aria-hidden />
@@ -1395,7 +1504,7 @@ export function CustomerMenu({
                         <button
                           type="button"
                           aria-label={`Decrease ${line.name}`}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] transition-colors hover:border-[var(--gold)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
                           onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity - 1))}
                         >
                           <Minus className="h-4 w-4" aria-hidden />
@@ -1406,7 +1515,7 @@ export function CustomerMenu({
                         <button
                           type="button"
                           aria-label={`Increase ${line.name}`}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] transition-colors hover:border-[var(--gold)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
                           onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity + 1))}
                         >
                           <Plus className="h-4 w-4" aria-hidden />
@@ -1414,7 +1523,7 @@ export function CustomerMenu({
                         <button
                           type="button"
                           aria-label={`Remove ${line.name}`}
-                          className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10"
+                          className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--danger)] transition-colors hover:bg-red-50"
                           onClick={() => saveCart((current) => changeLineQty(current, line.key, 0))}
                         >
                           <Trash2 className="h-4 w-4" aria-hidden />
@@ -1520,8 +1629,8 @@ export function CustomerMenu({
                         key={value}
                         className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border text-sm font-medium transition-colors ${
                           orderType === value
-                            ? "border-[var(--burgundy)] bg-[var(--burgundy)] text-[var(--on-burgundy)]"
-                            : "border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--burgundy)]"
+                            ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
+                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
                         }`}
                       >
                         <input
@@ -1553,8 +1662,8 @@ export function CustomerMenu({
                     </div>
                   ) : (
                     <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
-                      Takeaway includes a flat delivery/packing fee of {formatMoney(DELIVERY_FEE)}, added once to your
-                      total. Table {padTable(tableNumber)} still identifies your order for the café.
+                      Takeaway from the table {padTable(tableNumber)} menu. The café still receives the table so they
+                      can find your order.
                     </p>
                   )}
                 </div>
@@ -1568,7 +1677,7 @@ export function CustomerMenu({
                         className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-3 text-sm font-medium transition-colors ${
                           paymentMethod === method.id
                             ? "border-[var(--gold)] bg-[var(--gold-soft)]"
-                            : "border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--gold)]"
+                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
                         }`}
                       >
                         <input
@@ -1588,6 +1697,115 @@ export function CustomerMenu({
                   </p>
                 </div>
 
+                {!isEditMode && (
+                  <div className="menu-card p-4 sm:p-5">
+                    <h2 className="menu-title flex items-center gap-2 text-xl">
+                      <Gift className="h-5 w-5 text-[var(--gold)]" aria-hidden /> 4AM Rewards
+                    </h2>
+                    {rewardsChecking ? (
+                      <p className="mt-3 flex items-center gap-2 text-sm text-[var(--text-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking your rewards…
+                      </p>
+                    ) : checkoutRewards?.found ? (
+                      <div className="mt-3 grid gap-2">
+                        <p className="text-sm text-[var(--text-muted)]">
+                          You have{" "}
+                          <span className="font-semibold text-[var(--text)]">
+                            {rewardPoints.toLocaleString()} points
+                          </span>
+                          .
+                          {rewardChoices.length === 0
+                            ? " No rewards you can use on this order right now."
+                            : " Apply one to this order:"}
+                        </p>
+                        {rewardChoices.map(({ reward, check }) => {
+                          const selected = selectedRewardId === reward.id;
+                          return (
+                            <button
+                              key={reward.id}
+                              type="button"
+                              ref={(el) => {
+                                rewardCardRefs.current.set(reward.id, el);
+                              }}
+                              aria-pressed={selected}
+                              aria-disabled={!check.eligible}
+                              onClick={() => {
+                                if (check.eligible) {
+                                  setSelectedRewardId(reward.id);
+                                  return;
+                                }
+                                // Ineligible cards stay clickable but visibly react so the
+                                // reason under the card reads as the explanation, not a dead control.
+                                rewardCardRefs.current
+                                  .get(reward.id)
+                                  ?.animate(
+                                    [
+                                      { transform: "translateX(0)" },
+                                      { transform: "translateX(-4px)" },
+                                      { transform: "translateX(4px)" },
+                                      { transform: "translateX(0)" },
+                                    ],
+                                    { duration: 280, easing: "ease-in-out" }
+                                  );
+                              }}
+                              className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border px-3 text-left text-sm transition-colors ${
+                                selected
+                                  ? "border-[var(--gold)] bg-[var(--gold-soft)]"
+                                  : check.eligible
+                                    ? "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                                    : "border-[var(--border)] bg-white opacity-60"
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium">{reward.name}</span>
+                                <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                                  {reward.pointsCost.toLocaleString()} points · {describeRewardValue(reward)}
+                                  {check.eligible
+                                    ? ` · saves ${formatMoney(check.discount)}`
+                                    : ` · ${check.reason ?? "Not applicable to this order"}`}
+                                </span>
+                              </span>
+                              {selected ? (
+                                <Check className="h-4 w-4 shrink-0 text-[var(--gold-bright)]" aria-hidden />
+                              ) : (
+                                <span
+                                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    check.eligible
+                                      ? "border-[var(--gold)] text-[var(--gold-bright)]"
+                                      : "border-[var(--border)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {check.eligible ? "Eligible" : "Locked"}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                        {selectedRewardChoice && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRewardId(null)}
+                            className="justify-self-start text-xs font-semibold text-[var(--gold-bright)] hover:underline"
+                          >
+                            Remove reward
+                          </button>
+                        )}
+                      </div>
+                    ) : customerPhone.trim().length >= 6 ? (
+                      <p className="mt-3 text-sm text-[var(--text-muted)]">
+                        This number isn&apos;t on 4AM Rewards yet.{" "}
+                        <Link href={paths.rewardsJoin()} className="font-semibold text-[var(--gold-bright)] hover:underline">
+                          Create an account
+                        </Link>{" "}
+                        to earn points on this order.
+                      </p>
+                    ) : (
+                      <p className="mt-3 text-sm text-[var(--text-muted)]">
+                        Add your phone number above to check your points and apply rewards.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <aside className="menu-card h-fit p-5 lg:sticky lg:top-28">
@@ -1607,13 +1825,18 @@ export function CustomerMenu({
                   <TotalRows
                     quote={checkoutQuote}
                     originalLabel="Original amount"
+                    discountLabel={
+                      selectedRewardChoice
+                        ? `Rewards discount · ${describeRewardValue(selectedRewardChoice.reward)}`
+                        : "Rewards discount"
+                    }
                     totalLabel="Final payable amount"
                   />
                 </div>
                 {error && (
                   <p
                     role="alert"
-                    className="mt-3 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)]"
+                    className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-[var(--danger)]"
                   >
                     {error}
                   </p>
@@ -1640,7 +1863,7 @@ export function CustomerMenu({
       {cartCount > 0 && (view === "home" || view === "menu") && (
         <div className="sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 mx-auto mt-5 w-full max-w-md px-1 sm:max-w-lg lg:bottom-4">
           <button type="button" onClick={() => go("cart")} className="menu-btn shadow-lg">
-            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-white/15 px-1.5 text-xs font-bold">
+            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-white/20 px-1.5 text-xs font-bold">
               {cartCount}
             </span>
             {formatMoney(quote.total)} · View Cart
@@ -1652,140 +1875,45 @@ export function CustomerMenu({
       {toast && (
         <div
           role="status"
-          className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-4 py-2.5 text-sm font-medium text-[var(--text)] shadow-lg lg:bottom-6"
+          className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full bg-[var(--text)] px-4 py-2.5 text-sm font-medium text-[#fffaf3] shadow-lg lg:bottom-6"
         >
           {toast}
-        </div>
-      )}
-
-      {lightbox && (
-        <div
-          className="menu-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.alt}
-          onClick={() => setLightbox(null)}
-        >
-          <div className="menu-lightbox__panel" onClick={(event) => event.stopPropagation()}>
-            <button
-              type="button"
-              className="menu-lightbox__close menu-icon-btn !border-[var(--border)] !bg-[var(--bg-elevated)] !text-[var(--text)]"
-              aria-label="Close image"
-              onClick={() => setLightbox(null)}
-            >
-              <X className="h-5 w-5" aria-hidden />
-            </button>
-            <CoffeeImage src={lightbox.src} alt={lightbox.alt} className="aspect-[4/3] w-full object-cover" />
-            <p className="px-4 py-3 font-display text-lg text-[var(--text)]">{lightbox.alt}</p>
-          </div>
         </div>
       )}
     </CustomerFrame>
   );
 }
 
-function MenuItemCard({
-  item,
-  index,
-  categoryName,
-  onOpen,
-  onLightbox,
-}: {
-  item: MenuItem;
-  index: number;
-  categoryName?: string;
-  onOpen: () => void;
-  onLightbox: () => void;
-}) {
-  const badge = itemBadge(item);
-  return (
-    <li
-      className="min-w-0 animate-fade-up"
-      style={{ animationDelay: `${Math.min(index * 35, 280)}ms` }}
-    >
-      <article className="menu-card menu-card-hover group flex h-full flex-col overflow-hidden">
-        <button
-          type="button"
-          onClick={onLightbox}
-          className="menu-media relative aspect-[4/3] w-full"
-          aria-label={`Enlarge photo of ${item.name}`}
-        >
-          <CoffeeImage
-            src={item.imageUrl || COFFEE.fallback}
-            alt={item.name}
-            className="h-full w-full object-cover"
-          />
-          {badge && (
-            <span className="menu-badge absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate">{badge}</span>
-          )}
-        </button>
-        <div className="flex min-w-0 flex-1 flex-col p-3.5">
-          <button type="button" onClick={onOpen} className="min-w-0 text-left">
-            {categoryName && <span className="menu-eyebrow block truncate">{categoryName}</span>}
-            <span className="mt-0.5 line-clamp-2 block font-display text-lg leading-snug">{item.name}</span>
-            <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-[var(--text-muted)]">
-              {item.description}
-            </span>
-          </button>
-          <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-            <span className="text-sm font-bold tabular-nums text-[var(--burgundy)]">{formatMoney(item.price)}</span>
-            <button
-              type="button"
-              onClick={onOpen}
-              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--burgundy)] px-3 text-[11px] font-bold uppercase tracking-wide text-[var(--on-burgundy)] transition hover:bg-[var(--burgundy-soft)]"
-              aria-label={`Add ${item.name} to cart`}
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden /> Add to Cart
-            </button>
-          </div>
-        </div>
-      </article>
-    </li>
-  );
-}
-
 function TotalRows({
   quote,
   originalLabel = "Subtotal",
+  discountLabel = "Rewards discount",
   totalLabel = "Total",
 }: {
-  quote: {
-    subtotal: number;
-    tax: number;
-    total: number;
-    taxRate: number;
-    discount?: number;
-    deliveryFee?: number;
-  };
+  quote: { subtotal: number; tax: number; total: number; taxRate: number; discount?: number };
   originalLabel?: string;
+  discountLabel?: string;
   totalLabel?: string;
 }) {
-  const deliveryFee = quote.deliveryFee ?? 0;
   return (
     <dl className="grid gap-2 text-sm">
       <div className="flex justify-between gap-3">
         <dt className="text-[var(--text-muted)]">{originalLabel}</dt>
         <dd className="font-medium tabular-nums">{formatMoney(quote.subtotal)}</dd>
       </div>
-      {quote.discount != null && quote.discount > 0 && (
-        <div className="flex justify-between gap-3">
-          <dt className="text-[var(--text-muted)]">Discount</dt>
-          <dd className="tabular-nums text-[var(--success)]">−{formatMoney(quote.discount)}</dd>
+      {quote.discount ? (
+        <div className="flex justify-between gap-3 text-[var(--gold-bright)]">
+          <dt className="font-semibold">{discountLabel}</dt>
+          <dd className="font-semibold tabular-nums">−{formatMoney(quote.discount)}</dd>
         </div>
-      )}
+      ) : null}
       <div className="flex justify-between gap-3">
         <dt className="text-[var(--text-muted)]">Tax ({Math.round(quote.taxRate * 100)}%)</dt>
         <dd className="tabular-nums">{formatMoney(quote.tax)}</dd>
       </div>
-      {deliveryFee > 0 && (
-        <div className="flex justify-between gap-3">
-          <dt className="text-[var(--text-muted)]">Delivery</dt>
-          <dd className="tabular-nums">{formatMoney(deliveryFee)}</dd>
-        </div>
-      )}
       <div className="flex justify-between gap-3 border-t border-[var(--border)] pt-2 text-base font-semibold">
         <dt>{totalLabel}</dt>
-        <dd className="tabular-nums text-[var(--burgundy)]">{formatMoney(quote.total)}</dd>
+        <dd className="tabular-nums">{formatMoney(quote.total)}</dd>
       </div>
     </dl>
   );

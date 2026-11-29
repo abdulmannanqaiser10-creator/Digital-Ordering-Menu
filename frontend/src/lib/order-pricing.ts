@@ -6,9 +6,6 @@
  */
 export const TAX_RATE = 0.1;
 
-/** Flat takeaway / packing delivery fee in PKR — applied once only. */
-export const DELIVERY_FEE = 200;
-
 export const CUSTOMER_STEPS = [
   "Order Received",
   "Preparing",
@@ -53,9 +50,7 @@ export type PriceQuote = {
   subtotal: number;
   /** 10% sales tax charged on the amount payable after any reward discount. */
   tax: number;
-  /** Flat takeaway delivery/packing fee (0 when dine-in). Never stacked twice. */
-  deliveryFee: number;
-  /** What the guest pays: subtotal − discount + tax + deliveryFee. */
+  /** What the guest pays: subtotal − discount + tax. */
   total: number;
   taxRate: number;
   /** Rupees taken off the order amount by a redeemed reward. */
@@ -284,11 +279,7 @@ export function priceRequestedLine(item: MenuOptionSource, line: RequestedLine):
   };
 }
 
-export function priceOrderRequest(
-  menuItems: MenuOptionSource[],
-  requested: RequestedLine[],
-  options?: QuoteOptions
-) {
+export function priceOrderRequest(menuItems: MenuOptionSource[], requested: RequestedLine[]) {
   if (requested.length < 1) throw new PricingError("Your cart is empty.");
   const byId = new Map(menuItems.map((item) => [item.id, item]));
   const lines = requested.map((line) => {
@@ -297,7 +288,7 @@ export function priceOrderRequest(
     return priceRequestedLine(item, line);
   });
   const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0);
-  return { lines, quote: quoteTotals(subtotal, options) };
+  return { lines, quote: quoteTotals(subtotal) };
 }
 
 /** 10% sales tax on the amount being paid, in whole rupees. */
@@ -307,20 +298,13 @@ export function salesTax(amount: number): number {
   return Math.round(rounded * TAX_RATE);
 }
 
-export type QuoteOptions = {
-  /** When true, adds DELIVERY_FEE exactly once. */
-  includeDelivery?: boolean;
-};
-
-export function quoteTotals(subtotal: number, options?: QuoteOptions): PriceQuote {
+export function quoteTotals(subtotal: number): PriceQuote {
   const roundedSubtotal = Math.round(subtotal);
   const tax = salesTax(roundedSubtotal);
-  const deliveryFee = options?.includeDelivery ? DELIVERY_FEE : 0;
   return {
     subtotal: roundedSubtotal,
     tax,
-    deliveryFee,
-    total: roundedSubtotal + tax + deliveryFee,
+    total: roundedSubtotal + tax,
     taxRate: TAX_RATE,
   };
 }
@@ -329,13 +313,9 @@ export function quoteTotals(subtotal: number, options?: QuoteOptions): PriceQuot
  * Totals with a redeemed reward. The reward comes off the order amount first,
  * then 10% tax is charged on the discounted amount, so a Rs. 500 order with a
  * 10% reward charges Rs. 450 + Rs. 45 tax = Rs. 495 and a 20% reward charges
- * Rs. 400 + Rs. 40 = Rs. 440. Delivery (if any) is added once after tax.
+ * Rs. 400 + Rs. 40 = Rs. 440.
  */
-export function quoteTotalsWithDiscount(
-  subtotal: number,
-  discount: number,
-  options?: QuoteOptions
-): PriceQuote {
+export function quoteTotalsWithDiscount(subtotal: number, discount: number): PriceQuote {
   const roundedSubtotal = Math.round(subtotal);
   const roundedDiscount = Math.min(
     Math.max(0, Math.round(discount)),
@@ -343,13 +323,11 @@ export function quoteTotalsWithDiscount(
   );
   const payable = roundedSubtotal - roundedDiscount;
   const tax = salesTax(payable);
-  const deliveryFee = options?.includeDelivery ? DELIVERY_FEE : 0;
   return {
     subtotal: roundedSubtotal,
     discount: roundedDiscount,
     tax,
-    deliveryFee,
-    total: payable + tax + deliveryFee,
+    total: payable + tax,
     taxRate: TAX_RATE,
   };
 }
@@ -373,7 +351,6 @@ export function splitStoredTotal(
     subtotal,
     discount: roundedDiscount,
     tax: Math.max(0, total - payable),
-    deliveryFee: 0,
     total,
     taxRate: TAX_RATE,
   };
@@ -460,6 +437,8 @@ export function paymentMethodLabel(method: string | null | undefined): string | 
 
 export function orderFlowPaths(slug: string, table: number) {
   const base = `/r/${encodeURIComponent(slug)}/t/${table}`;
+  const withOrder = (path: string, orderId?: string) =>
+    orderId ? `${path}?orderId=${encodeURIComponent(orderId)}` : path;
   return {
     home: base,
     menu: `${base}?view=menu`,
@@ -467,6 +446,9 @@ export function orderFlowPaths(slug: string, table: number) {
     checkout: `${base}?view=checkout`,
     order: (orderId: string, view?: "confirm" | "track" | "live" | "thanks") =>
       `${base}/order/${encodeURIComponent(orderId)}${view ? `?view=${view}` : ""}`,
+    rewards: (orderId?: string) => withOrder(`${base}/rewards`, orderId),
+    rewardsJoin: (orderId?: string) => withOrder(`${base}/rewards/join`, orderId),
+    rewardsHistory: (orderId?: string) => withOrder(`${base}/rewards/history`, orderId),
   };
 }
 

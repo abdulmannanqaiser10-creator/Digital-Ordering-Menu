@@ -1,6 +1,6 @@
-# Café Foodizo — Restaurant Ordering
+# 4AM — Restaurant Ordering
 
-Premium navy/gold digital menu + kitchen dashboard. We Cook With Passion.
+Premium dark/gold digital menu + kitchen dashboard.
 
 ## Project structure
 
@@ -12,7 +12,7 @@ restaurantorder/
 └── .env          # Shared environment config
 ```
 
-Production is a **single Vercel project** with one public URL. The API is served from the same Next.js deployment at `/api/*`.
+Production is a **single Vercel project** (`4am-digital-menu`) with one public URL — https://4amdigitalmenu.vercel.app. The API is served from the same Next.js deployment at `/api/*`.
 
 ## Quick start
 
@@ -30,13 +30,12 @@ This starts the full app at http://localhost:3000 (customer menu, admin UI, and 
 
 | Role | URL / credentials |
 |------|-------------------|
-| Customer menu (Table 1) | http://localhost:3000/lex/t/1 |
-| Legacy slug route | http://localhost:3000/r/4am/t/1 (also `foodizo` / `lex`) |
+| Customer menu (Table 12) | http://localhost:3000/r/4am/t/12 |
 | Staff login | http://localhost:3000/admin/login |
 | Admin | `admin@4am.com` / `password123` |
 
 ## Brand
 
-- Restaurant: **Café Foodizo** (public short URL `/lex/t/[table]`; legacy slugs `4am` / `foodizo` / `lex`)
-- Theme: warm cream backgrounds, navy `#0B1D36` and luxury gold `#D6B45A`, Plus Jakarta Sans + Cormorant Garamond
+- Restaurant: **4AM** (slug `4am`)
+- Theme: warm cream background, espresso and gold accents, Playfair + Inter
 - Currency: Rs.
