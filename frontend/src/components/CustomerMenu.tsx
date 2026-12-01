@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -201,6 +201,7 @@ export function CustomerMenu({
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartReady, setCartReady] = useState(false);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -468,6 +469,11 @@ export function CustomerMenu({
     return () => clearTimeout(id);
   }, [toast]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   // Focus the search field after the header search icon opens the menu view.
   useEffect(() => {
     if (view !== "menu" || !focusSearchRef.current) return;
@@ -489,8 +495,7 @@ export function CustomerMenu({
     [categories]
   );
 
-  const deferredSearch = useDeferredValue(search);
-  const normalizedQuery = deferredSearch.trim().toLowerCase();
+  const normalizedQuery = debouncedSearch.trim().toLowerCase();
   const searching = normalizedQuery.length > 0;
 
   const visibleItems = useMemo(() => {
@@ -812,19 +817,19 @@ export function CustomerMenu({
               className="absolute inset-0 h-full w-full object-cover"
               priority
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/10" />
+            <div className="absolute inset-0 bg-[var(--overlay)]" />
             <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-4 sm:p-6">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/90 backdrop-blur">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--overlay)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--text)] backdrop-blur">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden /> Digital menu
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/90 backdrop-blur">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--overlay)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text)] backdrop-blur">
                 <MapPin className="h-3.5 w-3.5" aria-hidden /> Table {padTable(tableNumber)}
               </span>
             </div>
-            <div className="relative flex h-full min-h-[22rem] flex-col justify-end p-5 text-white sm:min-h-[28rem] sm:p-8 lg:min-h-[34rem] lg:p-10">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-white/75">Welcome to</p>
-              <h1 className="menu-title mt-2 text-5xl text-white sm:text-7xl lg:text-8xl">{restaurant.name}</h1>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-white/85 sm:text-base">
+            <div className="relative flex h-full min-h-[22rem] flex-col justify-end p-5 text-[var(--text)] sm:min-h-[28rem] sm:p-8 lg:min-h-[34rem] lg:p-10">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-[var(--text-muted)]">Welcome to</p>
+              <h1 className="menu-title mt-2 text-5xl text-[var(--text)] sm:text-7xl lg:text-8xl">{restaurant.name}</h1>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--text-muted)] sm:text-base">
                 {restaurant.description || "Authentic flavors, freshly prepared and served with care."}
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-2.5">
@@ -856,7 +861,7 @@ export function CustomerMenu({
                     alt={spotlight.name}
                     className="h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+                  <div className="absolute inset-0 bg-[var(--overlay)]" />
                   {itemBadge(spotlight) && (
                     <span className="menu-badge absolute left-3 top-3">{itemBadge(spotlight)}</span>
                   )}
@@ -977,11 +982,11 @@ export function CustomerMenu({
                         alt=""
                         className="absolute inset-0 h-full w-full object-cover"
                       />
-                      <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
-                      <span className="absolute inset-x-0 bottom-0 p-3 text-white">
+                      <span className="absolute inset-0 bg-[var(--overlay)]" />
+                      <span className="absolute inset-x-0 bottom-0 p-3 text-[var(--text)]">
                         <Coffee className="h-4 w-4" aria-hidden />
                         <span className="mt-1 block font-display text-lg leading-tight">Everything</span>
-                        <span className="text-[10px] uppercase tracking-[0.16em] text-white/75">
+                        <span className="text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
                           {availableItems.length} dishes
                         </span>
                       </span>
@@ -1000,13 +1005,13 @@ export function CustomerMenu({
                             alt=""
                             className="absolute inset-0 h-full w-full object-cover"
                           />
-                          <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
-                          <span className="absolute inset-x-0 bottom-0 p-3 text-white">
+                          <span className="absolute inset-0 bg-[var(--overlay)]" />
+                          <span className="absolute inset-x-0 bottom-0 p-3 text-[var(--text)]">
                             <CategoryIcon name={category.name} className="h-4 w-4" />
                             <span className="mt-1 line-clamp-2 block font-display text-lg leading-tight">
                               {category.name}
                             </span>
-                            <span className="text-[10px] uppercase tracking-[0.16em] text-white/75">
+                            <span className="text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
                               {category.items.filter((item) => item.available).length} items
                             </span>
                           </span>
@@ -1082,10 +1087,10 @@ export function CustomerMenu({
             </span>
           </div>
 
-          <div className="sticky-search sticky z-30 -mx-4 mt-4 border-y border-[var(--border)]/70 bg-[rgba(246,240,230,0.94)] px-4 py-2.5 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-            <div role="search" className="relative">
+          <div className="sticky-search menu-sticky-search sticky z-30 -mx-4 mt-4 border-y border-[var(--border)]/70 px-4 py-2.5 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+            <div role="search" className="menu-search-wrap relative">
               <Search
-                className="pointer-events-none absolute left-4 top-1/2 h-[1.15rem] w-[1.15rem] -translate-y-1/2 text-[var(--gold)]"
+                className="pointer-events-none absolute left-4 top-1/2 h-[1.15rem] w-[1.15rem] -translate-y-1/2 text-[var(--gold-bright)]"
                 aria-hidden
               />
               <input
@@ -1103,9 +1108,10 @@ export function CustomerMenu({
                     clearSearch();
                   }
                 }}
-                placeholder="Search Items"
-                aria-label="Search Items"
+                placeholder="Search your favorite dish..."
+                aria-label="Search your favorite dish"
                 aria-controls="menu-results"
+                aria-busy={search !== debouncedSearch}
                 className="menu-input menu-search"
               />
               {search && (
@@ -1123,8 +1129,8 @@ export function CustomerMenu({
                     onClick={() => go("menu", { category: "all" })}
                     className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
                       activeCategory === "all"
-                        ? "bg-[var(--gold)] text-[#fffaf3]"
-                        : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
+                        ? "bg-[var(--gold)] text-[var(--on-gold)]"
+                        : "border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:border-[var(--gold)]"
                     }`}
                   >
                     All
@@ -1137,8 +1143,8 @@ export function CustomerMenu({
                       onClick={() => go("menu", { category: category.id })}
                       className={`min-h-9 rounded-full px-4 text-sm font-medium transition-colors ${
                         activeCategory === category.id
-                          ? "bg-[var(--gold)] text-[#fffaf3]"
-                          : "border border-[var(--border)] bg-white/80 text-[var(--text-muted)] hover:border-[var(--gold)]"
+                          ? "bg-[var(--gold)] text-[var(--on-gold)]"
+                          : "border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:border-[var(--gold)]"
                       }`}
                     >
                       {category.name}
@@ -1155,7 +1161,7 @@ export function CustomerMenu({
                 <>
                   <span className="font-semibold text-[var(--text)]">{visibleItems.length}</span>{" "}
                   {visibleItems.length === 1 ? "result" : "results"} for{" "}
-                  <span className="font-medium text-[var(--text)]">&ldquo;{deferredSearch.trim()}&rdquo;</span>
+                  <span className="font-medium text-[var(--text)]">&ldquo;{debouncedSearch.trim()}&rdquo;</span>
                 </>
               ) : (
                 <>
@@ -1167,7 +1173,7 @@ export function CustomerMenu({
               <button
                 type="button"
                 onClick={clearSearch}
-                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-white/70 px-3 text-xs font-semibold text-[var(--gold-bright)]"
+                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 text-xs font-semibold text-[var(--gold-bright)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden /> Clear search
               </button>
@@ -1192,9 +1198,9 @@ export function CustomerMenu({
                 <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
                   {searching ? (
                     <>
-                      We couldn&apos;t find anything matching{" "}
-                      <span className="font-medium text-[var(--text)]">&ldquo;{deferredSearch.trim()}&rdquo;</span>. Try a
-                      different dish, drink, or category.
+                  We couldn&apos;t find anything matching{" "}
+                  <span className="font-medium text-[var(--text)]">&ldquo;{debouncedSearch.trim()}&rdquo;</span>. Try a
+                  different dish, drink, or category.
                     </>
                   ) : (
                     "There are no items in this category right now."
@@ -1270,7 +1276,7 @@ export function CustomerMenu({
                             <button
                               type="button"
                               onClick={() => go("item", { item: item.id })}
-                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--gold)] px-3 text-[11px] font-bold uppercase tracking-wide text-[#fffaf3] transition hover:bg-[var(--gold-bright)]"
+                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-[var(--gold)] px-3 text-[11px] font-bold uppercase tracking-wide text-[var(--on-gold)] transition hover:bg-[var(--gold-bright)]"
                               aria-label={`Add ${item.name}`}
                             >
                               <Plus className="h-3.5 w-3.5" aria-hidden /> Add
@@ -1317,14 +1323,14 @@ export function CustomerMenu({
                     className="aspect-[4/3] h-auto max-h-[30rem] w-full object-cover"
                     priority
                   />
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent" />
+                  <div className="pointer-events-none absolute inset-0 bg-[var(--overlay)]" />
                   {itemBadge(detailItem) && (
                     <span className="menu-badge absolute left-3 top-3">{itemBadge(detailItem)}</span>
                   )}
                   <button
                     type="button"
                     onClick={() => go("menu")}
-                    className="absolute right-3 top-3 hidden min-h-10 items-center gap-1 rounded-full bg-white/90 px-3.5 text-sm font-semibold text-[var(--text)] backdrop-blur lg:inline-flex"
+                    className="absolute right-3 top-3 hidden min-h-10 items-center gap-1 rounded-full bg-[var(--bg-card)] px-3.5 text-sm font-semibold text-[var(--text)] backdrop-blur lg:inline-flex"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden /> Menu
                   </button>
@@ -1351,8 +1357,8 @@ export function CustomerMenu({
                           onClick={() => setDetailVariant(variant.name)}
                           className={`min-h-11 rounded-full border px-4 text-sm font-medium transition-colors ${
                             detailVariant === variant.name
-                              ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
-                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                              ? "border-[var(--gold)] bg-[var(--gold)] text-[var(--on-gold)]"
+                              : "border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--gold)]"
                           }`}
                         >
                           {variant.name}
@@ -1373,7 +1379,7 @@ export function CustomerMenu({
                           className={`flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3 transition-colors ${
                             detailAddOns.includes(addOn.name)
                               ? "border-[var(--gold)] bg-[var(--gold-soft)]"
-                              : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                              : "border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--gold)]"
                           }`}
                         >
                           <span className="flex items-center gap-3 text-sm font-medium">
@@ -1419,7 +1425,7 @@ export function CustomerMenu({
                     <button
                       type="button"
                       aria-label="Decrease quantity"
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] transition-colors hover:border-[var(--gold)]"
                       onClick={() => setDetailQty((qty) => Math.max(1, qty - 1))}
                     >
                       <Minus className="h-4 w-4" aria-hidden />
@@ -1430,7 +1436,7 @@ export function CustomerMenu({
                     <button
                       type="button"
                       aria-label="Increase quantity"
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--gold)] text-[#fffaf3] transition-colors hover:bg-[var(--gold-bright)]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--gold)] text-[var(--on-gold)] transition-colors hover:bg-[var(--gold-bright)]"
                       onClick={() => setDetailQty((qty) => Math.min(99, qty + 1))}
                     >
                       <Plus className="h-4 w-4" aria-hidden />
@@ -1504,7 +1510,7 @@ export function CustomerMenu({
                         <button
                           type="button"
                           aria-label={`Decrease ${line.name}`}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] transition-colors hover:border-[var(--gold)]"
                           onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity - 1))}
                         >
                           <Minus className="h-4 w-4" aria-hidden />
@@ -1515,7 +1521,7 @@ export function CustomerMenu({
                         <button
                           type="button"
                           aria-label={`Increase ${line.name}`}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-white transition-colors hover:border-[var(--gold)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] transition-colors hover:border-[var(--gold)]"
                           onClick={() => saveCart((current) => changeLineQty(current, line.key, line.quantity + 1))}
                         >
                           <Plus className="h-4 w-4" aria-hidden />
@@ -1629,8 +1635,8 @@ export function CustomerMenu({
                         key={value}
                         className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border text-sm font-medium transition-colors ${
                           orderType === value
-                            ? "border-[var(--gold)] bg-[var(--gold)] text-[#fffaf3]"
-                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                            ? "border-[var(--gold)] bg-[var(--gold)] text-[var(--on-gold)]"
+                            : "border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--gold)]"
                         }`}
                       >
                         <input
@@ -1677,7 +1683,7 @@ export function CustomerMenu({
                         className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border px-3 text-sm font-medium transition-colors ${
                           paymentMethod === method.id
                             ? "border-[var(--gold)] bg-[var(--gold-soft)]"
-                            : "border-[var(--border)] bg-white hover:border-[var(--gold)]"
+                            : "border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--gold)]"
                         }`}
                       >
                         <input
@@ -1752,8 +1758,8 @@ export function CustomerMenu({
                                 selected
                                   ? "border-[var(--gold)] bg-[var(--gold-soft)]"
                                   : check.eligible
-                                    ? "border-[var(--border)] bg-white hover:border-[var(--gold)]"
-                                    : "border-[var(--border)] bg-white opacity-60"
+                                    ? "border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--gold)]"
+                                    : "border-[var(--border)] bg-[var(--bg-elevated)] opacity-60"
                               }`}
                             >
                               <span className="min-w-0 flex-1">
@@ -1863,7 +1869,7 @@ export function CustomerMenu({
       {cartCount > 0 && (view === "home" || view === "menu") && (
         <div className="sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 mx-auto mt-5 w-full max-w-md px-1 sm:max-w-lg lg:bottom-4">
           <button type="button" onClick={() => go("cart")} className="menu-btn shadow-lg">
-            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-white/20 px-1.5 text-xs font-bold">
+            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--on-gold)]/20 px-1.5 text-xs font-bold">
               {cartCount}
             </span>
             {formatMoney(quote.total)} · View Cart
@@ -1875,7 +1881,7 @@ export function CustomerMenu({
       {toast && (
         <div
           role="status"
-          className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full bg-[var(--text)] px-4 py-2.5 text-sm font-medium text-[#fffaf3] shadow-lg lg:bottom-6"
+          className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full bg-[var(--gold)] px-4 py-2.5 text-sm font-medium text-[var(--on-gold)] shadow-lg lg:bottom-6"
         >
           {toast}
         </div>
